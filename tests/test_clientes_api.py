@@ -446,6 +446,71 @@ def test_vital_batch_devuelve_multiples(monkeypatch):
         assert data["results"][1]["found"] is False
 
 
+def test_vital_batch_completa_identidad_de_serial_vsol(monkeypatch):
+    """Un serial VSOL sin identidad en find_many se completa por serial.
+
+    Regresión 2026-11-17: `_kw_desde_query` no reconocía el prefijo VSOL y el
+    lector canónico recibía `nombre=`, así que WISP/histórico nunca aportaban
+    la identidad y el modal mostraba guiones pese a tener telemetría.
+    """
+    class _BatchTelemetria:
+        def find_many(self, queries, include_history=True, include_infra=True):
+            return {
+                "results": [{
+                    "query": "VSOL00BA2C86", "found": True,
+                    "ficha": {
+                        "serial_onu": "VSOL00BA2C86",
+                        "olt": "CIUDAD-ALIANZA-1",
+                        "pon_port": "GPON0/1",
+                        "onu_model": "D501",
+                        "estado_onu": 3,
+                        "rx_power": -20.65,
+                        "nombre": "", "documento": "",
+                        "usuario_pppoe": "", "direccion": "",
+                    },
+                    "historico_30d": {"dias_ventana": 30},
+                    "infraestructura": [],
+                }],
+                "total": 1, "found": 1, "truncated": False,
+            }
+
+    vistos = {}
+
+    class _LectorPorSerial:
+        def get(self, **kw):
+            vistos.update(kw)
+            if kw.get("serial") != "VSOL00BA2C86":
+                return {"found": False, "ficha": {}}
+            return {
+                "found": True,
+                "ficha": {
+                    "serial_onu": "VSOL00BA2C86",
+                    "nombre": "MACRINO ALEXANDER MARTINEZ SALAS",
+                    "documento": "14887310",
+                    "usuario_pppoe": "vn14887310-1",
+                    "direccion": "Calle Falsa 123",
+                },
+                "fuentes": {"wisp": "ok"},
+            }
+
+    monkeypatch.setattr(clientes_route, "_get_client_search",
+                        lambda: _BatchTelemetria())
+    monkeypatch.setattr(clientes_route, "_get_ficha_service",
+                        lambda: _LectorPorSerial())
+    app = FastAPI()
+    app.include_router(router)
+    with TestClient(app) as c:
+        resp = c.post("/api/clientes/vital/batch",
+                      json={"queries": ["VSOL00BA2C86"]})
+
+    assert resp.status_code == 200
+    assert vistos.get("serial") == "VSOL00BA2C86"
+    ficha = resp.json()["results"][0]["ficha"]
+    assert ficha["nombre"] == "MACRINO ALEXANDER MARTINEZ SALAS"
+    assert ficha["documento"] == "14887310"
+    assert ficha["olt"] == "CIUDAD-ALIANZA-1"  # la telemetría se conserva
+
+
 def test_vital_batch_acepta_lista_plana(monkeypatch):
     app = _app_con_batch(monkeypatch)
     with TestClient(app) as c:

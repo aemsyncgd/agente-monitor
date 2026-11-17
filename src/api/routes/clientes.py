@@ -264,6 +264,26 @@ def _kw_desde_query(query: str) -> dict:
     return {"nombre": q}
 
 
+def _kw_para_ficha(query: str, ficha: Optional[dict]) -> dict:
+    """Claves para el lector canónico a partir de la ficha ya resuelta.
+
+    `find_many` normalizó el `serial_onu` autoritativo. Reinterpretar la
+    consulta libre sólo por prefijos (HWTC/GPON/...) perdía seriales de otros
+    fabricantes: `VSOL...` caía en `nombre=` y el lector canónico, que sólo
+    consulta WISP/Redis/histórico por serial o documento, devolvía una ficha
+    vacía. La identidad existía en la fuente viva pero nunca llegaba a la UI.
+    """
+    kw = _kw_desde_query(query)
+    serial = str((ficha or {}).get("serial_onu") or "").strip()
+    if not serial:
+        return kw
+    kw = {"serial": serial}
+    documento = str((ficha or {}).get("documento") or "").strip()
+    if documento and documento.upper() != serial.upper():
+        kw["documento"] = documento
+    return kw
+
+
 class VitalRequest(BaseModel):
     serial: Optional[str] = None
     documento: Optional[str] = None
@@ -436,7 +456,7 @@ async def cliente_vital_batch(
             continue
         if not r.get("found"):
             continue
-        canonico = _ficha_desde_lector(**_kw_desde_query(r.get("query")))
+        canonico = _ficha_desde_lector(**_kw_para_ficha(r.get("query"), ficha))
         if canonico.get("found") and canonico.get("ficha"):
             if ficha:
                 from ...ficha_merge import merge_ficha
