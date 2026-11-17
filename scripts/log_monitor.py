@@ -5,6 +5,7 @@ Lee logs JSONL generados por rsyslog (MikroTik/OLTs) y los envía filtrados a Re
 para que el Agente LLM pueda analizarlos en tiempo real.
 """
 
+import hashlib
 import json
 import time
 import os
@@ -38,6 +39,14 @@ BATCH_MAX = 500                    # eventos máximos por pipeline
 ZSET_MAX = 10000                   # tamaño de syslog:recent
 DEVICE_RECENT_MAX = 1000           # tamaño de syslog:device:<ip>:recent
 DEVICE_MAP_RELOAD_SECONDS = 60     # recarga nodes.yaml como mucho 1 vez/min
+
+# Archivo de eventos normalizados: copia duradera de los eventos que alimentan
+# casos. Rotación mensual, 12 meses de retención (spec §5.1.1).
+EVENTOS_DIR = Path(__file__).resolve().parents[1] / "logs"
+EVENTOS_FILE = EVENTOS_DIR / "incidents_events.jsonl"
+_ARCHIVO_MES = None
+_PIPELINE = None
+_PIPELINE_CLIENT_ID = None
 
 # ==================== LOGGING DEL PROPIO SCRIPT ====================
 logging.basicConfig(
@@ -277,6 +286,67 @@ def procesar_log(linea):
     }
 
 
+def _ruta_archivo_eventos():
+    """Rota el archivo de eventos al cambiar de mes (retención en Task 10)."""
+    global _ARCHIVO_MES
+    mes = time.strftime("%Y-%m", time.gmtime())
+    if _ARCHIVO_MES and _ARCHIVO_MES != mes and EVENTOS_FILE.exists():
+        destino = EVENTOS_DIR / f"incidents_events_{_ARCHIVO_MES}.jsonl"
+        try:
+            EVENTOS_FILE.rename(destino)
+        except OSError as e:
+            logger.warning(f"No se pudo rotar archivo de eventos: {e}")
+    _ARCHIVO_MES = mes
+    return EVENTOS_FILE
+
+
+def _archivar_eventos(lote):
+    """Escribe cada evento normalizado como una línea JSON (copia duradera)."""
+    try:
+        EVENTOS_DIR.mkdir(parents=True, exist_ok=True)
+        ruta = _ruta_archivo_eventos()
+        with ruta.open("a", encoding="utf-8") as f:
+            for ev in lote:
+                f.write(json.dumps({
+                    "ts": ev["ts"],
+                    "ref": hashlib.sha1(str(ev["json"]).encode("utf-8")).hexdigest()[:16],
+                    "raw": ev["json"],
+                }, ensure_ascii=False) + "\n")
+    except Exception as e:
+        logger.error(f"Error archivando eventos de incidencias: {e}")
+
+
+def _get_pipeline(redis_client):
+    """Pipeline sobre el MISMO Redis que el store de la API."""
+    global _PIPELINE, _PIPELINE_CLIENT_ID
+    if _PIPELINE is None or _PIPELINE_CLIENT_ID != id(redis_client):
+        from src.incidents.pipeline import IncidentPipeline
+        from src.incidents.store import IncidentStore
+        _PIPELINE = IncidentPipeline(IncidentStore(redis_client))
+        _PIPELINE_CLIENT_ID = id(redis_client)
+    return _PIPELINE
+
+
+def _evento_para_pipeline(ev):
+    """Traduce un evento de syslog al normalizador del pipeline."""
+    from src.incidents.pipeline import normalize_event
+    try:
+        raw = json.loads(ev["json"])
+    except (TypeError, ValueError):
+        raw = {}
+    return normalize_event({
+        "tipo": raw.get("tag") or raw.get("program") or "syslog",
+        "fuente": "syslog",
+        "equipo": raw.get("device_name") or ev.get("ip") or "",
+        "ts": ev["ts"],
+        "puerto": raw.get("puerto") or raw.get("port") or "",
+        "serial_onu": raw.get("serial_onu") or "",
+        "documento": raw.get("documento") or "",
+        "ip": ev.get("ip") or "",
+        "ref_id": hashlib.sha1(str(ev["json"]).encode("utf-8")).hexdigest()[:16],
+    })
+
+
 def flush_lote(redis_client, lote):
     """Escribe un lote de eventos en un único pipeline de Redis."""
     if not lote:
@@ -305,6 +375,21 @@ def flush_lote(redis_client, lote):
         pipe.execute()
     except Exception as e:
         logger.error(f"Error guardando lote en Redis: {e}")
+
+    # Archivo duradero + pipeline de casos. Van en `try` separado: un fallo al
+    # correlacionar no debe tirar los eventos ya escritos en Redis.
+    try:
+        _archivar_eventos(lote)
+        resumen = _get_pipeline(redis_client).procesar(
+            [_evento_para_pipeline(ev) for ev in lote]
+        )
+        if resumen.get("casos_creados") or resumen.get("casos_actualizados"):
+            logger.info(
+                f"Incidencias: {resumen['casos_creados']} casos nuevos, "
+                f"{resumen['casos_actualizados']} actualizados"
+            )
+    except Exception as e:
+        logger.error(f"Error alimentando pipeline de incidencias: {e}")
 
 # ==================== TAIL CON DETECCIÓN DE ROTACIÓN ====================
 def tail_log(redis_client):

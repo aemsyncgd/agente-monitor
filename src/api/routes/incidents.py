@@ -7,12 +7,14 @@ import redis as _redis
 from typing import Optional, List
 from fastapi import APIRouter, HTTPException, Depends, Query
 
+from ...incidents.pipeline import IncidentPipeline
 from ...incidents.store import Incident, IncidentStore
 
 router = APIRouter()
 
 # Store de incidencias (se inicializa con Redis)
 _incident_store: Optional[IncidentStore] = None
+_pipeline: Optional[IncidentPipeline] = None
 
 
 def _redis_url() -> str:
@@ -44,6 +46,46 @@ def get_incident_store() -> IncidentStore:
         except Exception:
             _incident_store = IncidentStore(None)
     return _incident_store
+
+
+def get_pipeline() -> IncidentPipeline:
+    """Pipeline compartido: usa exactamente el mismo Redis que el store."""
+    global _pipeline
+    if _pipeline is None:
+        _pipeline = IncidentPipeline(get_incident_store())
+    return _pipeline
+
+
+@router.get("/stats")
+async def incidents_stats(
+    store: IncidentStore = Depends(get_incident_store)
+) -> dict:
+    """Conteo de casos persistidos, nunca de eventos crudos del ZSET."""
+    casos = store.list_all(limit=10000)
+    por_estado: dict = {}
+    por_severidad: dict = {}
+    fuentes: dict = {}
+    inicios = []
+    ultimos = []
+    for caso in casos:
+        por_estado[caso.estado] = por_estado.get(caso.estado, 0) + 1
+        por_severidad[caso.severidad] = por_severidad.get(caso.severidad, 0) + 1
+        for fuente, disponible in (caso.fuentes or {}).items():
+            if disponible:
+                fuentes[fuente] = fuentes.get(fuente, 0) + 1
+        if caso.inicio:
+            inicios.append(caso.inicio)
+        ultimos.append(caso.ultimo_evento or caso.inicio or caso.creado)
+    return {
+        "total": len(casos),
+        "por_estado": por_estado,
+        "por_severidad": por_severidad,
+        "ventana": {
+            "desde": min(inicios) if inicios else None,
+            "hasta": max(ultimos) if ultimos else None,
+        },
+        "fuentes": fuentes,
+    }
 
 
 @router.get("/")
@@ -166,6 +208,16 @@ async def mute_incident(
     }
 
 
+@router.post("/{incident_id}/silence")
+async def silence_incident(
+    incident_id: str,
+    hours: int = Query(1, ge=1, le=24, description="Horas a silenciar"),
+    store: IncidentStore = Depends(get_incident_store)
+) -> dict:
+    """Alias de `/mute` para el contrato extendido (spec §5.2.4)."""
+    return await mute_incident(incident_id, hours, store)
+
+
 @router.post("/{incident_id}/resolve")
 async def resolve_incident(
     incident_id: str,
@@ -223,6 +275,40 @@ async def get_affected_customers(
         "incident_id": incident_id,
         "clientes": incident.afectados,
         "count": len(incident.afectados)
+    }
+
+
+@router.get("/{incident_id}/events")
+async def get_incident_events(
+    incident_id: str,
+    store: IncidentStore = Depends(get_incident_store)
+) -> dict:
+    """Detalle del caso: resuelve la copia materializada de cada evidencia.
+
+    Si la copia falta, se marca `archivado` en lugar de inventar el evento:
+    el detalle sigue correspondiendo a la ventana del caso (spec §5.1.1).
+    """
+    incident = store.get(incident_id)
+    if not incident:
+        raise HTTPException(status_code=404, detail=f"Incidencia {incident_id} no encontrada")
+
+    eventos = []
+    for evidencia in incident.evidencia:
+        copia = evidencia.get("evento") if isinstance(evidencia, dict) else None
+        if copia:
+            eventos.append(dict(copia))
+        else:
+            eventos.append({
+                "archivado": True,
+                "tipo": evidencia.get("tipo"),
+                "ts": evidencia.get("ts"),
+                "ref": evidencia.get("ref"),
+            })
+    return {
+        "incident_id": incident_id,
+        "total": len(eventos),
+        "ventana": {"desde": incident.inicio, "hasta": incident.ultimo_evento},
+        "eventos": eventos,
     }
 
 
