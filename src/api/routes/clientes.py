@@ -16,8 +16,11 @@ from typing import List, Optional, Union
 
 from ..auth import Role
 
+import logging
 import os
 import threading
+import time
+
 from ..influx_helper import (
     get_enriched_clients,
     get_pending_clients,
@@ -29,6 +32,7 @@ from ..influx_helper import (
 )
 
 router = APIRouter(prefix="/api/clientes", tags=["clientes"])
+logger = logging.getLogger(__name__)
 
 _LOS_DOWN = [1, 4, 6]  # estados "sin señal" de la ONU
 
@@ -200,6 +204,66 @@ def _get_client_search():
     return _client_search
 
 
+_ficha_service = None
+_ficha_service_lock = threading.Lock()
+
+
+def _get_ficha_service():
+    """Lector canónico compartido (lazy, singleton)."""
+    global _ficha_service
+    if _ficha_service is not None:
+        return _ficha_service
+    with _ficha_service_lock:
+        if _ficha_service is None:
+            from ...config_manager import get_config_manager
+            from ...ficha_service import FichaService
+            from ...redis_store import ClientStore
+            from ...storage.influx_client import InfluxClient
+            from ...wisp_client import WispClient
+
+            cm = get_config_manager()
+            influx = InfluxClient(
+                url=os.environ.get("INFLUXDB_URL", cm.config.influxdb.url),
+                token=os.environ.get("INFLUXDB_TOKEN", cm.config.influxdb.token),
+                org=os.environ.get("INFLUXDB_ORG", cm.config.influxdb.org),
+                bucket=os.environ.get("INFLUXDB_BUCKET", cm.config.influxdb.bucket),
+            )
+            try:
+                influx.connect()
+            except Exception as e:
+                logger.warning(f"InfluxDB no disponible para ficha canónica: {e}")
+            try:
+                store = ClientStore()
+            except Exception as e:
+                logger.warning(f"Redis no disponible para ficha canónica: {e}")
+                store = None
+            _ficha_service = FichaService(
+                influx, WispClient(cm.config.wisp), store=store,
+            )
+    return _ficha_service
+
+
+def _ficha_desde_lector(**kw) -> dict:
+    """Consulta al lector canónico sin propagar fallos de fuentes externas."""
+    try:
+        return _get_ficha_service().get(**kw) or {}
+    except Exception as e:
+        logger.warning(f"Lector canónico de ficha no disponible: {e}")
+        return {}
+
+
+def _kw_desde_query(query: str) -> dict:
+    """Interpreta una consulta libre como serial, documento o nombre."""
+    q = str(query or "").strip()
+    if not q:
+        return {}
+    if q.isdigit() or q.upper().startswith(("V-", "E-", "J-", "G-")):
+        return {"documento": q}
+    if q.upper().startswith(("HWTC", "HWT", "OEMT", "GPON", "SISAL")):
+        return {"serial": q}
+    return {"nombre": q}
+
+
 class VitalRequest(BaseModel):
     serial: Optional[str] = None
     documento: Optional[str] = None
@@ -366,8 +430,23 @@ async def cliente_vital_batch(
         queries, include_history=include_history, include_infra=include_infra,
     )
     for r in res.get("results", []):
-        if r.get("ficha"):
-            r["ficha"] = _apply_masking(r["ficha"], role)
+        ficha = r.get("ficha")
+        if ficha and ficha.get("nombre"):
+            r["ficha"] = _apply_masking(ficha, role)
+            continue
+        if not r.get("found"):
+            continue
+        canonico = _ficha_desde_lector(**_kw_desde_query(r.get("query")))
+        if canonico.get("found") and canonico.get("ficha"):
+            if ficha:
+                from ...ficha_merge import merge_ficha
+                ficha = merge_ficha(
+                    canonico["ficha"],
+                    [dict(ficha, _fuente="client_search")],
+                    ahora=time.time(),
+                )
+            r["ficha"] = _apply_masking(ficha, role)
+            r["found"] = True
     return res
 
 
@@ -383,10 +462,28 @@ async def cliente_vital(body: VitalRequest, request: Request):
     res = _get_client_search().find(
         serial=body.serial, documento=body.documento,
         mac=body.mac, nombre=body.nombre,
-    )
-    if not res.get("found") or not res.get("ficha"):
+    ) or {}
+    ficha = res.get("ficha") if res.get("found") else None
+    # Un ciclo OLT-only produce fichas sin identidad. El lector canónico
+    # completa con WISP vivo o con el último dato conocido del histórico.
+    if not ficha or not ficha.get("nombre"):
+        canonico = _ficha_desde_lector(
+            serial=body.serial, documento=body.documento,
+            mac=body.mac, nombre=body.nombre,
+        )
+        if canonico.get("found") and canonico.get("ficha"):
+            if ficha:
+                from ...ficha_merge import merge_ficha
+                ficha = merge_ficha(
+                    canonico["ficha"],
+                    [dict(ficha, _fuente="client_search")],
+                    ahora=time.time(),
+                )
+            else:
+                ficha = canonico["ficha"]
+    if not ficha:
         raise HTTPException(status_code=404, detail="Cliente no encontrado")
-    return {"found": True, "ficha": _apply_masking(res["ficha"], role)}
+    return {"found": True, "ficha": _apply_masking(ficha, role)}
 
 
 @router.post("/grupo/analizar", response_model=dict)

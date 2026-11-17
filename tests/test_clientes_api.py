@@ -371,6 +371,32 @@ def test_vital_no_encontrado(monkeypatch):
         assert resp.status_code == 404
 
 
+class FakeServiceConFichaRich:
+    def get(self, **kw):
+        return {
+            "found": True,
+            "ficha": {
+                "documento": "13044862",
+                "nombre": "SUGEINE COROMOTO COLMENARES LINAREZ",
+                "usuario_pppoe": "sugeinec",
+                "_procedencia": {"nombre": "historico"},
+            },
+            "fuentes": {"wisp": "sin_datos", "historico": "ok"},
+        }
+
+
+def test_vital_devuelve_ficha_historica_cuando_wisp_cae(client, monkeypatch):
+    monkeypatch.setattr(clientes_route, "_get_client_search",
+                        lambda: _FakeClientSearch())
+    monkeypatch.setattr(clientes_route, "_get_ficha_service",
+                        lambda: FakeServiceConFichaRich())
+
+    r = client.post("/api/clientes/vital", json={"serial": "HWTCcc9638ba"})
+
+    assert r.status_code == 200
+    assert r.json()["ficha"]["nombre"] == "SUGEINE COROMOTO COLMENARES LINAREZ"
+
+
 # === Búsqueda multi-cliente (find_many) ===
 
 _BATCH_RES = {
