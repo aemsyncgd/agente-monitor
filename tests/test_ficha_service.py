@@ -37,3 +37,27 @@ def test_historico_gana_cuando_wisp_falla():
     assert r["ficha"]["documento"] == "13044862"
     assert r["fuentes"]["wisp"] == "sin_datos"
     assert r["fuentes"]["historico"] == "ok"
+
+
+def test_estado_wisp_se_expone_como_estado_servicio():
+    """WISP aporta `estado`; la UI lee `estado_servicio`. Sin el alias, el
+    modal mostraba "—" aunque la fuente dijera "activo"."""
+
+    class InfluxVacio:
+        def query(self, flux):
+            return []
+
+    class WispActivo:
+        health = SourceHealth("czwisp")
+
+        def fetch_by_serial(self, s):
+            return {"nombre": "Cliente", "documento": "1",
+                    "serial_onu": s, "estado": "activo",
+                    "usuario_pppoe": "cliente1"}
+
+    f = FichaService(InfluxVacio(), WispActivo()).get(
+        serial="VSOL00BA2C86")["ficha"]
+
+    assert f["estado"] == "activo"
+    assert f["estado_servicio"] == "activo"
+    assert f["_procedencia"]["estado_servicio"] == "wisp"

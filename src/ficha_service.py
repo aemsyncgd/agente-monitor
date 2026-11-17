@@ -195,6 +195,17 @@ class FichaService:
             vivo["_ts"] = _parse_ts(vivo.get("_ts")) or time.time()
             resultado = merge_ficha(resultado, [vivo], ahora=time.time())
 
+        # WISP y el histórico aportan `estado`; la ficha vital y la UI leen
+        # `estado_servicio`. Sin el alias el modal mostraba "—" aunque la
+        # fuente dijera "activo". Se respeta un valor ya conocido y se copia
+        # su procedencia/fecha para no perder la trazabilidad campo por campo.
+        if resultado.get("estado") and not resultado.get("estado_servicio"):
+            resultado["estado_servicio"] = resultado["estado"]
+            for meta in ("_procedencia", "_actualizado"):
+                valor = (resultado.get(meta) or {}).get("estado")
+                if valor is not None:
+                    resultado.setdefault(meta, {})["estado_servicio"] = valor
+
         encontrado = any(k not in META and v not in (None, "")
                          for k, v in resultado.items())
         return {"found": encontrado, "ficha": resultado, "fuentes": fuentes}
