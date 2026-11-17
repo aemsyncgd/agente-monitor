@@ -127,8 +127,10 @@ class _FakeInflux:
 
     def __init__(self, rows):
         self._rows = rows
+        self.ultima_query = ""
 
     def query(self, flux):
+        self.ultima_query = flux
         assert 'clientes_enriquecidos' in flux
         return [dict(r) for r in self._rows]
 
@@ -142,6 +144,18 @@ def test_rebuild_from_influx_pivota_y_almacena(store):
     ficha = store.get_ficha("10")
     assert ficha["estado_onu"] == 1
     assert ficha["nombre"] == "Cliente 10"
+
+
+def test_rebuild_sin_ventana_incluye_fila_antigua(store):
+    fila = _row("13044862", serial_onu="HWTCCC9638BA",
+                nombre="SUGEINE COROMOTO COLMENARES LINAREZ",
+                time="2026-11-05T07:21:05Z")
+    influx = _FakeInflux([fila])
+    store.rebuild_from_influx(influx, hours=None)
+
+    assert "1970-01-01T00:00:00Z" in influx.ultima_query
+    ficha = store.get_ficha("13044862")
+    assert ficha["nombre"] == "SUGEINE COROMOTO COLMENARES LINAREZ"
 
 
 def test_rebuild_almacena_fichas_sin_documento_por_serial(store):
@@ -219,3 +233,57 @@ def test_collapse_no_resucita_mac_de_variante_vieja(store):
     ficha = store.get_ficha("88")
     assert ficha["mac"] == ""
     assert store.by_mac(infra) == []
+
+
+# ---------------------------------------------------------------------------
+# Recuperación histórica (script)
+# ---------------------------------------------------------------------------
+
+def _modulo_recuperacion():
+    import importlib.util
+    from pathlib import Path
+
+    ruta = Path(__file__).resolve().parents[1] / "scripts" / "recover_client_history.py"
+    spec = importlib.util.spec_from_file_location("recover_client_history", ruta)
+    modulo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(modulo)
+    return modulo
+
+
+class _InfluxHistorico:
+    bucket = "monitoreo"
+
+    def __init__(self, filas):
+        self.filas = filas
+        self.ultima_query = ""
+
+    def query(self, flux):
+        self.ultima_query = flux
+        return [dict(f) for f in self.filas]
+
+
+def test_recover_rellena_ficha_existente_sin_borrar_datos(store):
+    store.rebuild([_row("13044862", serial_onu="HWTCCC9638BA",
+                        nombre="SUGEINE COROMOTO COLMENARES LINAREZ",
+                        telefono="", usuario_pppoe="")])
+    historico = {
+        "documento": "13044862", "serial_onu": "HWTCCC9638BA",
+        "nombre": "SUGEINE COROMOTO COLMENARES LINAREZ",
+        "usuario_pppoe": "sugeinec", "telefono": "584244084349",
+        "direccion": "Sector Ojo de Agua",
+        "time": "2026-11-05T07:21:05Z",
+    }
+    modulo = _modulo_recuperacion()
+    influx = _InfluxHistorico([historico])
+
+    salida = modulo.recover("HWTCcc9638ba", influx=influx, store=store)
+
+    assert "1970-01-01T00:00:00Z" in influx.ultima_query
+    assert salida["usuario_pppoe"] == "sugeinec"
+    ficha = store.get_ficha("13044862")
+    assert ficha["nombre"] == "SUGEINE COROMOTO COLMENARES LINAREZ"
+    assert ficha["telefono"] == "584244084349"
+    assert ficha["direccion"] == "Sector Ojo de Agua"
+    # Idempotente: una segunda pasada no duplica fichas ni índices.
+    modulo.recover("HWTCcc9638ba", influx=influx, store=store)
+    assert store.count() == 1

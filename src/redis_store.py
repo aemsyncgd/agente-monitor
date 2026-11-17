@@ -149,21 +149,82 @@ class ClientStore:
         logger.info(f"ClientStore: {count} fichas en Redis")
         return count
 
-    def rebuild_from_influx(self, influx, hours: int = 168) -> int:
+    def rebuild_from_influx(self, influx, hours: Optional[int] = 168) -> int:
         """Reconstruye el snapshot desde InfluxDB (clientes_enriquecidos).
 
         Evita pivot() en Flux (colisiona tipos string/int); cada campo llega
         como registro separado y se unen en Python por las columnas de tag
         reales (excluyendo columnas de cómputo de la consulta).
+
+        `hours=None` consulta desde el principio del bucket: las identidades
+        no caducan, así que una fila del 5-nov sigue siendo el último dato
+        conocido aunque el ciclo actual no traiga PII (spec §7.2).
         """
+        inicio = f"-{hours}h" if hours is not None else "1970-01-01T00:00:00Z"
         flux = (
             f'from(bucket: "{influx.bucket}")\n'
-            f'  |> range(start: -{hours}h)\n'
+            f'  |> range(start: {inicio})\n'
             f'  |> filter(fn: (r) => r["_measurement"] == "clientes_enriquecidos")\n'
             f'  |> last()\n'
         )
         rows = _merge_snapshot_rows(influx.query(flux))
         return self.rebuild(rows)
+
+    def upsert(self, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Fusiona `row` sobre una ficha existente sin destruir datos conocidos.
+
+        A diferencia de `rebuild`, no limpia el snapshot: actualiza una sola
+        ficha, reindexa sus claves y recalcula el contador. Es idempotente: dos
+        pasadas con los mismos datos dejan exactamente el mismo estado.
+        """
+        if self._redis is None:
+            logger.warning("ClientStore sin redis; upsert omitido")
+            return None
+        clave = str(row.get("documento") or "").strip() or str(row.get("serial_onu") or "").strip()
+        if not clave:
+            return None
+
+        anterior = self.get_ficha(clave) or {}
+        fusionada = dict(anterior)
+        for k, v in row.items():
+            if k.startswith("_") or v in (None, ""):
+                continue
+            fusionada[k] = v
+        fusionada.pop("_ts", None)
+        fusionada["documento"] = clave
+        fusionada["estado_onu"] = _as_int(fusionada.get("estado_onu"))
+
+        indices = (
+            (self._PREFIX_IDX + "serial:", "serial_onu"),
+            (self._PREFIX_IDX + "mac:", "mac"),
+            (self._PREFIX_IDX + "user:", "usuario_pppoe"),
+            (self._PREFIX_GRP + "zona:", "zona"),
+            (self._PREFIX_GRP + "nap:", "nap"),
+        )
+        pipe = self._redis.pipeline(transaction=False)
+        # Retirar primero de los índices anteriores para no dejar huérfanos
+        # si el recuperó cambió serial, MAC, usuario, zona o NAP.
+        for prefijo, campo in indices:
+            viejo = _norm(anterior.get(campo))
+            if viejo:
+                pipe.srem(prefijo + viejo, clave)
+        pipe.set(self._PREFIX_CLI + clave,
+                 json.dumps(fusionada, ensure_ascii=False, default=str))
+        for prefijo, campo in indices:
+            nuevo = _norm(fusionada.get(campo))
+            if nuevo:
+                pipe.sadd(prefijo + nuevo, clave)
+        pipe.execute()
+
+        # `count()` se sirve del meta: recalcularlo mantiene el snapshot veraz
+        # aunque la ficha ya existiera (segunda pasada del recuperador).
+        total = sum(1 for k in self._scan_keys(self._PREFIX_CLI + "*")
+                    if k != self._META)
+        self._redis.hset(self._META, mapping={
+            "count": total,
+            "built_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        })
+        return fusionada
 
     # --- lectura ---
     def get_ficha(self, doc: str) -> Optional[Dict[str, Any]]:
