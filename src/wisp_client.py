@@ -20,6 +20,8 @@ from typing import Dict, List, Optional
 
 import requests
 
+from .source_health import SourceHealth
+
 logger = logging.getLogger(__name__)
 
 
@@ -230,6 +232,7 @@ class WispClient:
             "x-api-key": self.api_key,
         })
         self.cache_path = cache_path
+        self.health = SourceHealth("czwisp")
         self._last_doc_lookup: Dict[str, float] = {}
         self._last_request_ts: float = 0.0
         self._serial_cache: Dict[str, tuple] = {}  # serial -> (ts, cliente|None)
@@ -255,8 +258,11 @@ class WispClient:
             self._pace()
             resp = self.session.get(url, timeout=self.config.timeout_seconds)
             resp.raise_for_status()
+            self.health.record_ok()
             return resp
         except Exception as e:
+            status = getattr(getattr(e, "response", None), "status_code", 0)
+            self.health.record_error(str(status) if status in (401, 403) else "red")
             logger.warning(f"Error HTTP czwisp ({url}): {e}")
             return None
 
@@ -271,15 +277,24 @@ class WispClient:
             self._pace()
             resp = self.session.get(url, timeout=self.config.timeout_seconds)
         except Exception as e:
+            self.health.record_error("red")
             logger.warning(f"Error HTTP czwisp ({url}): {e}")
             return None, False
-        if getattr(resp, "status_code", 200) == 404:
+        status = getattr(resp, "status_code", 200)
+        if status == 404:
+            self.health.record_ok()
             return resp, True
+        if status in (401, 403):
+            self.health.record_error(str(status))
+            logger.warning(f"Credencial czwisp rechazada (HTTP {status}); fuente degradada")
+            return None, False
         try:
             resp.raise_for_status()
         except Exception as e:
+            self.health.record_error(str(status) if status >= 500 else "red")
             logger.warning(f"Error HTTP czwisp ({url}): {e}")
             return None, False
+        self.health.record_ok()
         return resp, True
 
     # --- listado masivo (paginado) ---
@@ -347,6 +362,9 @@ class WispClient:
         endpoint = self.config.document_endpoint.strip()
         if not endpoint:
             return None, True
+        if not self.health.debe_consultar(time.time()):
+            logger.warning("CZWisp degradado; se omite lookup por documento")
+            return None, False
         url = self._get_url(endpoint)
         documento = _norm(documento)
         url = url.replace("{documento}", documento)
@@ -406,6 +424,9 @@ class WispClient:
         if not endpoint:
             logger.info("WISP serial_endpoint no configurado; se omite lookup por serial")
             return None, True
+        if not self.health.debe_consultar(time.time()):
+            logger.warning("CZWisp degradado; se omite lookup por serial")
+            return None, False
 
         ttl = self.config.cache_hours * 3600
         cached = self._serial_cache.get(serial)
