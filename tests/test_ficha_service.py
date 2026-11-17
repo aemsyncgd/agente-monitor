@@ -1,0 +1,39 @@
+"""Pruebas del lector canónico de ficha de cliente."""
+from src.ficha_service import FichaService
+from src.source_health import SourceHealth
+
+
+class FakeInflux:
+    def __init__(self):
+        self.ultima_query = ""
+
+    def query(self, flux):
+        self.ultima_query = flux
+        assert "1970-01-01T00:00:00Z" in flux  # sin ventana de 168 h
+        return [{
+            "_field": "nombre",
+            "_value": "SUGEINE COROMOTO COLMENARES LINAREZ",
+            "serial_onu": "HWTCCC9638BA",
+            "documento": "13044862",
+            "usuario_pppoe": "sugeinec",
+            "_time": "2026-11-05T07:21:05Z",
+        }]
+
+
+def test_historico_gana_cuando_wisp_falla():
+    class WispFalla:
+        health = SourceHealth("czwisp")
+
+        def fetch_by_serial(self, s):
+            return None
+
+    svc = FichaService(FakeInflux(), WispFalla())
+    r = svc.get(serial="HWTCcc9638ba")
+
+    assert r["found"] is True
+    assert r["ficha"]["nombre"] == "SUGEINE COROMOTO COLMENARES LINAREZ"
+    assert r["ficha"]["_procedencia"]["nombre"] == "historico"
+    assert r["ficha"]["_actualizado"]["nombre"] > 0
+    assert r["ficha"]["documento"] == "13044862"
+    assert r["fuentes"]["wisp"] == "sin_datos"
+    assert r["fuentes"]["historico"] == "ok"

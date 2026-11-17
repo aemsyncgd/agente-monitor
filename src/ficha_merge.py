@@ -45,6 +45,12 @@ def merge_ficha(base: dict, fuentes: list[dict], ahora: float) -> dict:
         if not isinstance(fuente, dict):
             continue
         nombre_fuente = fuente.get("_fuente") or fuente.get("fuente") or "ficha"
+        for clave, valor in fuente.get("_procedencia", {}).items():
+            if _tiene_valor(valor):
+                procedencia[clave] = valor
+        for clave, valor in fuente.get("_actualizado", {}).items():
+            if isinstance(valor, (int, float)) and valor > 0:
+                actualizado[clave] = valor
         for clave, valor in fuente.items():
             if clave in CLAVES_META or not _tiene_valor(valor):
                 continue
