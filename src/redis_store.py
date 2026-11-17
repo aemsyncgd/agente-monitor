@@ -170,12 +170,17 @@ class ClientStore:
         rows = _merge_snapshot_rows(influx.query(flux))
         return self.rebuild(rows)
 
-    def upsert(self, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def upsert(self, row: Dict[str, Any],
+               permitir_vaciar=()) -> Optional[Dict[str, Any]]:
         """Fusiona `row` sobre una ficha existente sin destruir datos conocidos.
 
         A diferencia de `rebuild`, no limpia el snapshot: actualiza una sola
         ficha, reindexa sus claves y recalcula el contador. Es idempotente: dos
         pasadas con los mismos datos dejan exactamente el mismo estado.
+
+        `permitir_vaciar` son los campos donde un valor vacío SÍ es la verdad
+        nueva (reasignación: `serial_onu`/`mac` se retiran a propósito). Por
+        defecto un vacío nunca sobrescribe un dato conocido (spec §7.2).
         """
         if self._redis is None:
             logger.warning("ClientStore sin redis; upsert omitido")
@@ -184,10 +189,14 @@ class ClientStore:
         if not clave:
             return None
 
+        permitir_vaciar = set(permitir_vaciar or ())
+        meta = {"_procedencia", "_actualizado", "_historial_vinculos"}
         anterior = self.get_ficha(clave) or {}
         fusionada = dict(anterior)
         for k, v in row.items():
-            if k.startswith("_") or v in (None, ""):
+            if k.startswith("_") and k not in meta:
+                continue
+            if v in (None, "") and k not in permitir_vaciar and k not in meta:
                 continue
             fusionada[k] = v
         fusionada.pop("_ts", None)

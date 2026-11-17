@@ -31,6 +31,7 @@ import json
 import logging
 import re
 import time
+from pathlib import Path
 from typing import Dict, List, Optional
 from dataclasses import dataclass, field
 
@@ -420,6 +421,7 @@ class EnrichStats:
     doc_lookups: int = 0
     doc_found: int = 0
     catalog: int = 0
+    reasignaciones: int = 0
 
 
 class ClientEnricher:
@@ -429,7 +431,9 @@ class ClientEnricher:
                  olt_measurement: str = "onu_location",
                  optic_measurement: str = "optical_power",
                  pppoe_measurement: str = "routeros_pppoe",
-                 dhcp_measurement: str = "routeros_dhcp"):
+                 dhcp_measurement: str = "routeros_dhcp",
+                 ficha=None, pipeline=None, store=None,
+                 audit_file: str = "data/audit.jsonl"):
         self.influx = influx
         self.wisp = wisp
         self.config = config
@@ -437,6 +441,13 @@ class ClientEnricher:
         self.optic_measurement = optic_measurement
         self.pppoe_measurement = pppoe_measurement
         self.dhcp_measurement = dhcp_measurement
+        # Opcionales: sin ellos el ciclo sigue funcionando como antes (modo
+        # legado). `ficha` es el lector canónico; su store es el Redis donde se
+        # reindexan los alias. `pipeline` abre el caso de cambio de titular.
+        self.ficha = ficha
+        self.pipeline = pipeline
+        self.store = store if store is not None else getattr(ficha, "store", None)
+        self.audit_file = audit_file
 
     def run(self) -> EnrichStats:
         start = time.time()
@@ -517,6 +528,9 @@ class ClientEnricher:
         self._persist_catalog(clients)
         self._persist_matched(all_matched)
         self._persist_pending(pending)
+        # Reasignación de titular: se alimenta del mapping observado en este
+        # ciclo y del histórico sin ventana; exige dos lecturas consecutivas.
+        stats.reasignaciones = self._procesar_reasignaciones(clients)
 
         elapsed = time.time() - start
         logger.info(
@@ -893,6 +907,131 @@ class ClientEnricher:
             logger.warning(f"No se pudo guardar estado WISP en {path}: {e}")
 
     # ----- persistencia -----
+    # ----- reasignación de titular (spec §7.7) -----
+    def _procesar_reasignaciones(self, clients: List[dict]) -> int:
+        """Detecta Cambios de titular y los aplica tras doble confirmación.
+
+        Compara el mapping `serial → usuario` observado en el ciclo contra el
+        histórico sin ventana (`FichaService.usuarios_por_serial`) y contra la
+        ficha que hoy posee el serial en Redis. Una señal aislada solo se
+        registra como pendiente; se aplica cuando se repite en el ciclo
+        siguiente (anti-flapping, §7.7). Devuelve cuántas se aplicaron.
+        """
+        if not self.ficha or self.store is None:
+            return 0
+
+        historico = self.ficha.usuarios_por_serial() or {}
+        observado: Dict[str, tuple] = {}
+        for c in clients or []:
+            serial = str(c.get("serial_onu") or "").strip().upper()
+            usuario = str(c.get("usuario_pppoe") or "").strip().lower()
+            documento = str(c.get("documento") or "").strip()
+            if serial and usuario and documento:
+                observado.setdefault(serial, (usuario, documento))
+        if not observado:
+            return 0
+
+        from .ficha_merge import apply_reassignment, detect_reassignment
+
+        state = self._load_state() or {}
+        pendientes = dict(state.get("reasignaciones_pendientes") or {})
+        aplicadas = 0
+
+        for serial, (usuario_obs, doc_obs) in observado.items():
+            anterior = self._ficha_actual_de(serial, doc_obs)
+            if not anterior:
+                continue
+            u1 = str(anterior.get("usuario_pppoe") or "").strip().lower()
+            d1 = str(anterior.get("documento") or "").strip()
+            u_hist = str(historico.get(serial) or "").strip().lower()
+            # El histórico es la segunda fuente: si Redis no trae usuario
+            # (ficha resembrada), el dueño anterior viene del histórico.
+            if not u1 and u_hist:
+                u1 = u_hist
+            if not detect_reassignment(serial, u1, d1, usuario_obs, doc_obs):
+                continue
+
+            senal = {"de": d1, "a": doc_obs,
+                     "usuario_anterior": u1, "usuario_nuevo": usuario_obs}
+            if pendientes.get(serial) != senal:
+                pendientes[serial] = senal
+                continue
+
+            self._aplicar_reasignacion(serial, anterior, d1, u1,
+                                       usuario_obs, doc_obs, u_hist)
+            pendientes.pop(serial, None)
+            aplicadas += 1
+
+        state["reasignaciones_pendientes"] = pendientes
+        self._save_state(state)
+        return aplicadas
+
+    def _ficha_actual_de(self, serial: str, doc_obs: str) -> Optional[dict]:
+        """Ficha que hoy posee `serial` en Redis (excluyendo la nueva)."""
+        for doc in self.store.by_serial(serial) or []:
+            if str(doc).strip() == doc_obs:
+                continue
+            ficha = self.store.get_ficha(str(doc))
+            if ficha and (ficha.get("documento") or ficha.get("nombre")):
+                return ficha
+        return None
+
+    def _aplicar_reasignacion(self, serial: str, anterior: dict, d1: str, u1: str,
+                              usuario_nuevo: str, doc_nuevo: str,
+                              usuario_historico: str) -> None:
+        """Aplica, persiste, reindexa, correlaciona y audita un cambio."""
+        from .ficha_merge import apply_reassignment
+
+        ts = time.time()
+        fichas = {
+            d1: anterior,
+            doc_nuevo: self.store.get_ficha(doc_nuevo)
+            or {"documento": doc_nuevo},
+        }
+        actualizadas = apply_reassignment(
+            fichas, serial, u1, usuario_nuevo, d1, doc_nuevo, ts)
+        vieja, nueva = actualizadas[d1], actualizadas[doc_nuevo]
+
+        # Influx (canónico) + Redis (índices). `upsert` hace srem+sadd de los
+        # alias, de modo que tras esto un serial solo tiene un titular vigente.
+        self._persist_matched([vieja, nueva])
+        self.store.upsert(vieja, permitir_vaciar={"serial_onu", "mac"})
+        self.store.upsert(nueva)
+
+        fuentes = {"wisp": True, "historico": bool(usuario_historico)}
+        if self.pipeline is not None:
+            self.pipeline.registrar_cambio_titular({
+                "serial": serial, "de": d1, "a": doc_nuevo,
+                "usuario_anterior": u1, "usuario_nuevo": usuario_nuevo,
+                "ts": ts, "fuentes": fuentes,
+                "olt": vieja.get("olt") or nueva.get("olt") or "",
+            })
+        self._write_audit({
+            "serial": serial,
+            "de": d1, "a": doc_nuevo,
+            "usuario_anterior": u1, "usuario_nuevo": usuario_nuevo,
+            "ts": ts, "fuentes": fuentes,
+            "antes": {"documento": d1, "serial_onu": serial,
+                      "usuario_pppoe": u1, "nombre": anterior.get("nombre", "")},
+            "despues": {"documento": doc_nuevo, "serial_onu": serial,
+                        "usuario_pppoe": usuario_nuevo,
+                        "nombre": nueva.get("nombre", "")},
+        })
+        logger.info(
+            f"Reasignación confirmada: {serial} de {d1}/{u1} a "
+            f"{doc_nuevo}/{usuario_nuevo}"
+        )
+
+    def _write_audit(self, registro: dict) -> None:
+        """Registro inmutable antes/después de la reasignación."""
+        try:
+            ruta = Path(self.audit_file)
+            ruta.parent.mkdir(parents=True, exist_ok=True)
+            with ruta.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(registro, ensure_ascii=False, default=str) + "\n")
+        except OSError as e:
+            logger.warning(f"No se pudo escribir auditoría de reasignación: {e}")
+
     def _persist_catalog(self, clients: List[dict]) -> None:
         points = []
         for c in clients:
