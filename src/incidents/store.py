@@ -19,6 +19,7 @@ Ejemplo de uso:
         impacto={"clientes": 82, "onus_los": 11, "predicciones": 0},
     )
 """
+import hashlib
 import time
 import json
 from dataclasses import dataclass, field
@@ -32,6 +33,7 @@ INCIDENT_RESOLVED = "resolved"
 SEVERITY_CRITICAL = "critical"
 SEVERITY_WARNING = "warning"
 SEVERITY_RESOLVED = "resolved"
+SEVERITY_INFO = "info"
 
 
 @dataclass
@@ -93,6 +95,13 @@ class Incident:
     # Fuentes consultadas
     fuentes: Dict[str, bool] = field(default_factory=dict)
 
+    # Correlación y ciclo de vida (campos nuevos, con defaults para no romper
+    # las incidencias ya persistidas ni los consumidores actuales de la API).
+    clave: str = ""
+    ultimo_evento: float = 0.0
+    fuentes_detalle: Dict[str, Any] = field(default_factory=dict)
+    historial_estados: List[Dict[str, Any]] = field(default_factory=list)
+
     # Acciones del operador
     reconocida: bool = False
     silenciada_hasta: Optional[float] = None
@@ -132,6 +141,10 @@ class Incident:
             "impacto": self.impacto,
             "afectados": self.afectados,
             "fuentes": self.fuentes,
+            "clave": self.clave,
+            "ultimo_evento": self.ultimo_evento,
+            "fuentes_detalle": self.fuentes_detalle,
+            "historial_estados": self.historial_estados,
             "reconocida": self.reconocida,
             "silenciada_hasta": self.silenciada_hasta,
             "creado": self.creado,
@@ -207,6 +220,10 @@ class Incident:
             impacto=_parse_json_field(data.get("impacto"), {}),
             afectados=_parse_json_field(data.get("afectados"), []),
             fuentes=_parse_json_field(data.get("fuentes"), {}),
+            clave=data.get("clave", "") or "",
+            ultimo_evento=_parse_float(data.get("ultimo_evento"), 0.0),
+            fuentes_detalle=_parse_json_field(data.get("fuentes_detalle"), {}),
+            historial_estados=_parse_json_field(data.get("historial_estados"), []),
             reconocida=_parse_bool(data.get("reconocida"), False),
             silenciada_hasta=_parse_optional_float(data.get("silenciada_hasta")),
         )
@@ -251,6 +268,74 @@ class IncidentStore:
 
     def _key(self, incident_id: str) -> str:
         return f"inc:{incident_id}"
+
+    @staticmethod
+    def _hash_clave(clave: str) -> str:
+        return hashlib.sha1(str(clave or "").encode("utf-8")).hexdigest()[:16]
+
+    def key_index_clave(self, clave: str) -> str:
+        return "inc:key:" + self._hash_clave(clave)
+
+    def key_rate_clave(self, clave: str) -> str:
+        return "inc:rate:" + self._hash_clave(clave)
+
+    def get_by_key(self, clave: str) -> Optional[Incident]:
+        """Caso apuntado por la clave de correlación (abierto o resuelto)."""
+        if not self.redis or not clave:
+            return None
+        try:
+            raw = self.redis.get(self.key_index_clave(clave))
+            if not raw:
+                return None
+            inc_id = raw.decode() if isinstance(raw, bytes) else str(raw)
+            return self.get(inc_id)
+        except Exception:
+            return None
+
+    def index_key(self, clave: str, incident_id: str) -> None:
+        """Apunta la clave de correlación a un caso (índice estable)."""
+        if not self.redis or not clave:
+            return
+        try:
+            self.redis.set(self.key_index_clave(clave), incident_id)
+        except Exception:
+            pass
+
+    def clear_key_index(self, clave: str, incident_id: str) -> None:
+        """Limpia el índice solo si aún apunta al caso dado."""
+        if not self.redis or not clave:
+            return
+        try:
+            key = self.key_index_clave(clave)
+            raw = self.redis.get(key)
+            actual = raw.decode() if isinstance(raw, bytes) else str(raw or "")
+            if actual == incident_id:
+                self.redis.delete(key)
+        except Exception:
+            pass
+
+    def casos_nuevos_ultima_hora(self, clave: str, ahora: float,
+                                 ventana: int = 3600) -> int:
+        """Cuántos casos se abrieron para esta clave en la última hora."""
+        if not self.redis or not clave:
+            return 0
+        try:
+            key = self.key_rate_clave(clave)
+            self.redis.zremrangebyscore(key, "-inf", ahora - ventana)
+            return int(self.redis.zcard(key) or 0)
+        except Exception:
+            return 0
+
+    def registrar_caso_nuevo(self, clave: str, incident_id: str,
+                             ts: float) -> None:
+        """Contabiliza un caso nuevo para el tope anti-fatiga por clave."""
+        if not self.redis or not clave:
+            return
+        try:
+            self.redis.zadd(self.key_rate_clave(clave),
+                            {incident_id: float(ts or time.time())})
+        except Exception:
+            pass
 
     def save(self, incident: Incident) -> bool:
         """Guarda incidencia en Redis."""
