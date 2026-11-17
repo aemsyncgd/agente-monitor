@@ -39,6 +39,10 @@ from .storage.influx_client import InfluxClient, MetricPoint
 
 logger = logging.getLogger(__name__)
 
+# Las identidades no caducan: se leen desde el principio del bucket. Solo la
+# métrica pesada `optical_power` conserva una ventana corta.
+INICIO_HISTORICO = "1970-01-01T00:00:00Z"
+
 
 def rows_from_query(results: List[Dict]) -> Dict[str, Dict]:
     """Agrupa registros de InfluxClient.query() en filas {clave_tags: {campos}}.
@@ -510,8 +514,7 @@ class ClientEnricher:
             stats.by_causa[causa] = stats.by_causa.get(causa, 0) + 1
         stats.mismatched = sum(1 for m in all_matched if m.get("ubicacion_descuadrada"))
 
-        if clients:
-            self._persist_catalog(clients)
+        self._persist_catalog(clients)
         self._persist_matched(all_matched)
         self._persist_pending(pending)
 
@@ -539,9 +542,12 @@ class ClientEnricher:
         # scheduler); el mismo patron con 1-2 campos estables (pppoe/dhcp)
         # solo necesita el ultimo valor por serie, no el historial.
         def _flux(field: Optional[str] = None) -> str:
+            inicio = (f"-{self.config.lookback_hours}h"
+                      if measurement == self.optic_measurement
+                      else INICIO_HISTORICO)
             lines = [
                 f'from(bucket: "{self.influx.bucket}")',
-                f'  |> range(start: -{self.config.lookback_hours}h)',
+                f"  |> range(start: {inicio})",
                 f'  |> filter(fn: (r) => r["_measurement"] == "{measurement}")',
             ]
             if field:
@@ -783,7 +789,7 @@ class ClientEnricher:
         try:
             results = self.influx.query(
                 f'from(bucket: "{self.influx.bucket}")\n'
-                "  |> range(start: -168h)\n"
+                f"  |> range(start: {INICIO_HISTORICO})\n"
                 '  |> filter(fn: (r) => r["_measurement"] == "clientes_enriquecidos")\n'
                 '  |> filter(fn: (r) => r["_field"] == "nombre")\n'
                 "  |> last()\n"
@@ -811,7 +817,7 @@ class ClientEnricher:
         try:
             results = self.influx.query(
                 f'from(bucket: "{self.influx.bucket}")\n'
-                "  |> range(start: -168h)\n"
+                f"  |> range(start: {INICIO_HISTORICO})\n"
                 '  |> filter(fn: (r) => r["_measurement"] == "wisp_clients")\n'
                 "  |> last()\n"
                 '  |> yield(name: "catalog")\n'
@@ -890,11 +896,9 @@ class ClientEnricher:
     def _persist_catalog(self, clients: List[dict]) -> None:
         points = []
         for c in clients:
-            # Lo re-sembrado desde Influx no se re-escribe: su `_ts` debe
-            # reflejar el último refresh real (si no, nunca vencería y la
-            # cadena por documento nunca re-consultaría a WISP).
-            if c.get("_from_catalog"):
-                continue
+            # Las filas re-sembradas desde Influx también se escriben, pero
+            # conservan su `_ts` original: así no parece un refresh reciente
+            # y la cadena por documento vuelve a consultar WISP al vencer.
             doc, serial, user = _tag(c, "documento"), _tag(c, "serial_onu"), _tag(c, "usuario_pppoe")
             if not doc and not serial and not user:
                 continue
@@ -925,6 +929,7 @@ class ClientEnricher:
                     "coordenadas": _field(c, "coordenadas"),
                     "tipo_documento": _field(c, "tipo_documento"),
                     "codigo_cliente": _field(c, "codigo_cliente"),
+                    "_ts": c.get("_ts") or time.time(),
                 },
             ))
         n = self.influx.write_points(points) if points else 0
@@ -933,11 +938,43 @@ class ClientEnricher:
 
     def _persist_matched(self, matched: List[dict]) -> None:
         points = []
+        inventario = []
         for m in matched:
+            serial = str(m.get("serial_onu") or "").strip().upper()
+            estado = -1
+            try:
+                estado = int(m.get("estado_onu", ""))
+            except (ValueError, TypeError):
+                pass
+
+            # El estado del equipo es inventario, no identidad: vive en su
+            # propia medición para que un ciclo OLT-only no pise el expediente.
+            if serial:
+                inv_fields = {"estado_onu": estado}
+                for clave in ("rx_power", "tx_power"):
+                    valor = m.get(clave)
+                    if valor in (None, ""):
+                        continue
+                    try:
+                        inv_fields[clave] = float(valor)
+                    except (ValueError, TypeError):
+                        pass
+                inventario.append(MetricPoint(
+                    measurement="onu_state",
+                    tags=_clean_tags({
+                        "serial_onu": serial,
+                        "olt": str(m.get("olt") or ""),
+                        "pon_port": str(m.get("pon_port") or ""),
+                    }),
+                    fields=inv_fields,
+                ))
+
+            if not (m.get("documento") or m.get("nombre")):
+                continue
             tags = _clean_tags({
                 "documento": m.get("documento", ""),
                 "usuario_pppoe": m.get("usuario_pppoe", ""),
-                "serial_onu": m.get("serial_onu", ""),
+                "serial_onu": serial,
                 "mac": m.get("mac", ""),
                 "olt": m.get("olt", ""),
                 "nodo": m.get("nodo", ""),
@@ -967,16 +1004,17 @@ class ClientEnricher:
                 "pppoe_status": m.get("pppoe_status", ""),
                 "clave_pppoe": m.get("clave_pppoe", ""),
             }
+            # Solo campos con valor: un `""` nunca debe sobrescribir el último
+            # dato conocido de la ficha.
+            fields = {k: v for k, v in fields.items() if v not in (None, "")}
             # estado_onu DEBE escribirse como entero: la serie existente en
             # InfluxDB es `integer`; escribirlo como string provoca
-            # "field type conflict" (partial write) y descarta TODO el batch
-            # (hoy: "Enriquecidos: 0/3966 puntos escritos").
-            try:
-                fields["estado_onu"] = int(m.get("estado_onu", ""))
-            except (ValueError, TypeError):
-                fields["estado_onu"] = -1
+            # "field type conflict" (partial write) y descarta TODO el batch.
+            fields["estado_onu"] = estado
             points.append(MetricPoint(measurement="clientes_enriquecidos",
                                       tags=tags, fields=fields))
+
+        points.extend(inventario)
         n = self.influx.write_points(points) if points else 0
         logger.info(f"Enriquecidos: {n}/{len(points)} puntos escritos")
 

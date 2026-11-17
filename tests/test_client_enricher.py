@@ -271,14 +271,16 @@ def test_run_sin_wisp_persiste_onus_de_optical_power():
                          EnrichmentConfig(enabled=True, lookback_hours=168))
     stats = enr.run()
     assert stats.matched == 1
+    # Un ONU sin identidad es inventario, no un expediente de cliente: escribir
+    # una fila vacía en `clientes_enriquecidos` borraba la PII conocida.
     base = [p for p in influx.written
             if p.measurement == "clientes_enriquecidos"]
-    assert len(base) == 1
-    assert base[0].tags.get("serial_onu") == "OEMT3C52D7C2"
-    assert base[0].tags.get("olt") == "OLT-SISAL-2"
-    assert base[0].tags.get("nodo") == "SISAL"
-    assert base[0].fields.get("pon_port") == "GPON0/9"
-    assert base[0].fields.get("estado_onu") == 3
+    assert base == []
+    inventario = [p for p in influx.written if p.measurement == "onu_state"]
+    assert len(inventario) == 1
+    assert inventario[0].tags.get("serial_onu") == "OEMT3C52D7C2"
+    assert inventario[0].tags.get("olt") == "OLT-SISAL-2"
+    assert inventario[0].fields.get("estado_onu") == 3
 
 
 # ---------------------------------------------------------------------------
@@ -439,7 +441,7 @@ def test_load_rows_por_campos_emite_un_last_por_campo():
     assert '_field"] == "status"' in fluxes[1]
     for f in fluxes:
         assert "|> last()" in f
-        assert "range(start: -6h)" in f
+        assert "range(start: 1970-01-01T00:00:00Z)" in f
         assert '== "routeros_pppoe"' in f
 
 
@@ -449,9 +451,12 @@ def test_load_rows_sin_fields_conserva_full_scan():
     enr._load_rows("onu_location", "onu")
     assert len(enr.influx.fluxes) == 1
     flux = enr.influx.fluxes[0]
-    assert "range(start: -6h)" in flux
+    assert "range(start: 1970-01-01T00:00:00Z)" in flux
     assert "|> last()" not in flux
     assert "_field" not in flux
+    # La métrica pesada conserva su ventana corta: no se barre todo el bucket.
+    enr._load_rows("optical_power", "onu", last_only=True)
+    assert "range(start: -6h)" in enr.influx.fluxes[-1]
 
 
 def test_run_pppoe_y_dhcp_consultan_solo_por_campos():
@@ -482,7 +487,10 @@ def test_run_emite_complemento_olt_only_con_wisp_parcial():
     assert stats.matched == 2  # 1 WISP-match + 1 OLT-only del otro serial
     base = [p.tags.get("serial_onu") for p in influx2.written
             if p.measurement == "clientes_enriquecidos"]
-    assert set(base) == {"OEMT1AAAAAAA", "OEMT2BBBBBBB"}
+    assert set(base) == {"OEMT1AAAAAAA"}
+    inventario = [p.tags.get("serial_onu") for p in influx2.written
+                  if p.measurement == "onu_state"]
+    assert set(inventario) == {"OEMT1AAAAAAA", "OEMT2BBBBBBB"}
 
 # ---------------------------------------------------------------------------
 # Cadena principal: OLT -> MAC -> PPPoE -> DNI -> WISP por documento
@@ -710,18 +718,38 @@ def test_load_wisp_catalog_aliasa_nap_y_fusiona_por_serial():
     assert client["_from_catalog"] is True
 
 
-def test_persist_catalog_no_reescribe_filas_del_catalogo():
-    from src.client_enricher import MetricPoint  # noqa: F401
+def test_persist_catalog_resiembra_tambien_filas_del_catalogo():
     influx = _FakeInflux({})
     enr = ClientEnricher(influx, None,
                          EnrichmentConfig(enabled=True, lookback_hours=168))
     enr._persist_catalog([
-        {"documento": "1", "serial_onu": "S1", "_from_catalog": True},
+        {"documento": "1", "serial_onu": "S1", "_from_catalog": True,
+         "nombre": "Uno", "_ts": 111.0},
         {"documento": "2", "serial_onu": "S2"},
     ])
     escritos = [p for p in influx.written
                 if p.measurement == "wisp_clients"]
-    assert [p.tags["serial_onu"] for p in escritos] == ["S2"]
+    assert [p.tags["serial_onu"] for p in escritos] == ["S1", "S2"]
+    assert escritos[0].fields["nombre"] == "Uno"
+    assert escritos[0].fields["_ts"] == 111.0
+
+
+def test_ciclo_vacio_no_escribe_campos_vacios_en_el_expediente():
+    influx = _FakeInflux({})
+    enr = ClientEnricher(influx, _FakeWisp([]),
+                         EnrichmentConfig(enabled=True, lookback_hours=168))
+    enr._persist_matched([{
+        "serial_onu": "HWTCCC9638BA", "nombre": "", "documento": "",
+        "olt": "OLT-1", "pon_port": "GPON0/5", "estado_onu": 3,
+        "rx_power": -18.5,
+    }])
+    escritos = [p for p in influx.written
+                if p.measurement == "clientes_enriquecidos"]
+    assert escritos == []
+    inventario = [p for p in influx.written if p.measurement == "onu_state"]
+    assert inventario
+    assert inventario[0].tags["serial_onu"] == "HWTCCC9638BA"
+    assert inventario[0].fields["rx_power"] == -18.5
 
 
 def test_mac_compartida_no_se_publica_ni_cruza():
