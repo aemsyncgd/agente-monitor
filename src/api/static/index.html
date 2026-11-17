@@ -1178,7 +1178,7 @@
                     <div class="flex flex-wrap items-end justify-between gap-4">
                         <div>
                             <h1 class="text-2xl font-bold tracking-tight text-surface-100">Logs</h1>
-                            <p class="text-sm text-surface-400 mt-0.5">Eventos de red, seguridad y equipos · últimos {{ logsRange }} h</p>
+                            <p class="text-sm text-surface-400 mt-0.5">Eventos syslog de red, seguridad y equipos · ventana: últimos {{ logsRange }} h<span v-if="logsMeta"> ({{ logsMeta.scanned }} explorados)</span> · los casos se cuentan aparte</p>
                         </div>
                         <div class="flex items-center gap-2">
                             <div class="flex rounded-lg border border-surface-700/60 bg-surface-900/60 p-0.5">
@@ -1465,6 +1465,7 @@
                         </div>
                         <div v-else-if="!clientSearchLoading && !clientSearchError && clientSearch" class="text-center py-4 text-surface-500 text-sm">No se encontraron clientes</div>
                     </div>
+                    <!-- LLM Agent Panel -->
 
                     <!-- ===== Analisis Predictivo (movido desde Logs) ===== -->
                     <!-- Panel Analisis Predictivo -->
@@ -2897,6 +2898,7 @@
                         <span>Detectado <b class="text-surface-200">{{ logDetail.detectado }}</b></span>
                         <span>Duración <b class="text-surface-200">{{ logDetail.duracion }}</b></span>
                         <span>Equipo <b class="text-surface-200">{{ logDetail.device }}</b></span>
+                        <span v-if="logDetail.ventana">Ventana <b class="text-surface-200">{{ logDetail.ventana.desde }} → {{ logDetail.ventana.hasta }}</b></span>
                     </div>
                 </div>
                 <div class="flex items-center gap-2 flex-shrink-0">
@@ -2995,6 +2997,19 @@
                             </table>
                         </div>
                         <div v-if="logDetail.clientesTotal > logDetail.clientes.length" class="mt-2 text-[11px] text-surface-500">Mostrando {{ logDetail.clientes.length }} de <b class="text-surface-300">{{ logDetail.clientesTotal }}</b> clientes.</div>
+                    </div>
+
+                    <div v-if="logDetail.eventosCaso && logDetail.eventosCaso.length">
+                        <div class="text-[10px] font-bold uppercase tracking-[0.12em] text-surface-500 mb-2">Eventos del caso <span class="normal-case font-normal text-surface-400">({{ logDetail.eventosCasoTotal }})</span></div>
+                        <div class="rounded-lg border border-surface-700/50 bg-surface-950/60 divide-y divide-surface-800/50 max-h-64 overflow-y-auto">
+                            <div v-for="(ev, i) in logDetail.eventosCaso" :key="i" class="flex items-start gap-2 px-3 py-1.5">
+                                <span class="font-mono text-[11px] text-surface-500 flex-shrink-0">{{ ev.t }}</span>
+                                <span class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-surface-800 text-surface-400 flex-shrink-0">{{ ev.tipo }}</span>
+                                <span class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-surface-800 text-surface-500 flex-shrink-0">{{ ev.fuente }}</span>
+                                <span v-if="ev.detalle" class="font-mono text-[11px] text-surface-300 break-all">{{ ev.detalle }}</span>
+                                <span v-if="ev.archivado" class="text-[10px] text-amber-400/80 flex-shrink-0">archivado</span>
+                            </div>
+                        </div>
                     </div>
 
                     <div v-if="logDetail.logs.length">
@@ -3573,11 +3588,14 @@ createApp({
             const olt = counts.olt || {};
             const mt = counts.mikrotik || {};
             const alerts = (Number(olt.high) || 0) + (Number(olt.danger) || 0);
+            // Ventana explícita (spec §6.4): estos números son EVENTOS syslog
+            // de los últimos N h, no incidencias ni casos persistidos.
+            const win = `eventos · últimos ${logsRange.value} h`;
             return [
-                { n: String(Number(alerts) || 0),       cls: 'bg-red-500/20 text-red-300',             title: 'OLT · alertas (alto / danger)' },
-                { n: String(Number(olt.warnings) || 0), cls: 'bg-amber-500/20 text-amber-300',         title: 'OLT · advertencias' },
-                { n: String(Number(olt.news) || 0),     cls: 'bg-sky-500/20 text-sky-300',             title: 'OLT · noticias' },
-                { n: String(Number(mt.news) || 0),      cls: 'bg-surface-700/70 text-surface-300',     title: 'MikroTik · noticias' },
+                { n: String(Number(alerts) || 0),       cls: 'bg-red-500/20 text-red-300',             title: `OLT · alertas (alto / danger) · ${win}` },
+                { n: String(Number(olt.warnings) || 0), cls: 'bg-amber-500/20 text-amber-300',         title: `OLT · advertencias · ${win}` },
+                { n: String(Number(olt.news) || 0),     cls: 'bg-sky-500/20 text-sky-300',             title: `OLT · noticias · ${win}` },
+                { n: String(Number(mt.news) || 0),      cls: 'bg-surface-700/70 text-surface-300',     title: `MikroTik · noticias · ${win}` },
             ];
         });
 
@@ -3673,10 +3691,12 @@ createApp({
                 estadoCls: 'bg-surface-800 text-surface-300 border-surface-600/50',
                 causa: '', confianza: null, evidencia: [], impacto: [], fuentes: [],
                 interfaces: [], clientes: [], clientesTotal: 0, logs: [], acciones: [],
+                ventana: { desde: card.time || '—', hasta: '—' },
+                eventosCaso: [], eventosCasoTotal: 0,
             };
         }
 
-        function buildIncidentDetail(inc, affected, relatedLogs) {
+        function buildIncidentDetail(inc, affected, relatedLogs, eventosData) {
             const sev = incidentSev(inc);
             const iso = toIso(inc.inicio);
             const impacto = inc.impacto || {};
@@ -3699,6 +3719,30 @@ createApp({
                 st: String(c.estatus || '').toLowerCase() === 'up' ? 'online' : (c.estatus || '—'),
             }));
             const estado = String(inc.estado || '').toLowerCase();
+            // La ventana y los eventos salen del caso persistido (spec §5.1.1),
+            // no del ZSET de syslog: el detalle sigue siendo válido aunque el
+            // crudo ya se haya podado.
+            const win = (eventosData && eventosData.ventana) || {};
+            const ventana = {
+                desde: win.desde !== undefined && win.desde !== null ? formatClock(toIso(win.desde)) : (iso ? formatClock(iso) : '—'),
+                hasta: win.hasta !== undefined && win.hasta !== null ? formatClock(toIso(win.hasta)) : '—',
+            };
+            const eventosCaso = (eventosData && eventosData.eventos || []).map(ev => {
+                const evIso = toIso(ev.ts);
+                const refs = ev.refs || {};
+                let detalle = '';
+                for (const k of Object.keys(refs)) {
+                    const v = refs[k];
+                    if (typeof v === 'string' || typeof v === 'number') { detalle = `${k}: ${v}`; break; }
+                }
+                return {
+                    t: evIso ? formatClock(evIso) : '—',
+                    tipo: ev.tipo || 'evento',
+                    fuente: ev.fuente || (ev.archivado ? 'archivo' : '—'),
+                    detalle,
+                    archivado: !!ev.archivado,
+                };
+            });
             return {
                 kind: 'incident',
                 id: inc.id || '—',
@@ -3732,6 +3776,9 @@ createApp({
                 clientes,
                 clientesTotal: Number(impacto.clientes) || clientes.length,
                 logs: relatedLogs || [],
+                ventana,
+                eventosCaso,
+                eventosCasoTotal: (eventosData && eventosData.total) || eventosCaso.length,
                 acciones: [
                     { label: inc.reconocida ? 'Reconocida' : 'Reconocer', kind: 'ack', busy: false, done: !!inc.reconocida },
                     { label: 'Silenciar 1 h', kind: 'mute', hours: 1, busy: false, done: false },
@@ -3894,17 +3941,19 @@ createApp({
             logDetailLoading.value = true;
             const token = ++logDetailToken;
             try {
-                const [detRes, affRes] = await Promise.allSettled([
+                const [detRes, affRes, evRes] = await Promise.allSettled([
                     apiFetch(`/api/v1/incidents/${encodeURIComponent(card.id)}`),
                     apiFetch(`/api/v1/incidents/${encodeURIComponent(card.id)}/affected`),
+                    apiFetch(`/api/v1/incidents/${encodeURIComponent(card.id)}/events`),
                 ]);
                 if (token !== logDetailToken) return;
                 if (detRes.status !== 'fulfilled') throw new Error((detRes.reason && detRes.reason.message) || 'No se pudo cargar la incidencia.');
                 const inc = detRes.value || {};
                 const affected = affRes.status === 'fulfilled' ? ((affRes.value && affRes.value.clientes) || []) : [];
+                const eventos = evRes.status === 'fulfilled' ? evRes.value : null;
                 const related = await loadRelatedIncidentLogs(inc);
                 if (token !== logDetailToken) return;
-                logDetail.value = buildIncidentDetail(inc, affected, related);
+                logDetail.value = buildIncidentDetail(inc, affected, related, eventos);
             } catch (e) {
                 if (token === logDetailToken) logDetailError.value = (e && e.message) || 'Error al cargar el detalle.';
             } finally {
@@ -3947,17 +3996,19 @@ createApp({
             logDetailLoading.value = true;
             logDetailError.value = '';
             try {
-                const [detRes, affRes] = await Promise.allSettled([
+                const [detRes, affRes, evRes] = await Promise.allSettled([
                     apiFetch(`/api/v1/incidents/${encodeURIComponent(det.id)}`),
                     apiFetch(`/api/v1/incidents/${encodeURIComponent(det.id)}/affected`),
+                    apiFetch(`/api/v1/incidents/${encodeURIComponent(det.id)}/events`),
                 ]);
                 if (token !== logDetailToken) return;
                 if (detRes.status !== 'fulfilled') throw new Error((detRes.reason && detRes.reason.message) || 'No se pudo actualizar la incidencia.');
                 const inc = detRes.value || {};
                 const affected = affRes.status === 'fulfilled' ? ((affRes.value && affRes.value.clientes) || []) : [];
+                const eventos = evRes.status === 'fulfilled' ? evRes.value : null;
                 const related = await loadRelatedIncidentLogs(inc);
                 if (token !== logDetailToken) return;
-                logDetail.value = buildIncidentDetail(inc, affected, related);
+                logDetail.value = buildIncidentDetail(inc, affected, related, eventos);
             } catch (e) {
                 if (token === logDetailToken) logDetailError.value = (e && e.message) || 'Error al actualizar.';
             } finally {

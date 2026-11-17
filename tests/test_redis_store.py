@@ -287,3 +287,35 @@ def test_recover_rellena_ficha_existente_sin_borrar_datos(store):
     # Idempotente: una segunda pasada no duplica fichas ni índices.
     modulo.recover("HWTCcc9638ba", influx=influx, store=store)
     assert store.count() == 1
+
+
+def test_recover_carga_entorno_e_inicializa_config_manager(tmp_path, monkeypatch):
+    """El script en vivo debe cargar .env.ia y levantar ConfigManager.
+
+    Los tests anteriores inyectan influx/store falsos y no ejercitan este
+    camino: en producción `get_config_manager()` lanza RuntimeError si nadie
+    llamó a `init_config_manager()`, y sin `.env.ia` la credencial es vieja.
+    """
+    import os
+
+    modulo = _modulo_recuperacion()
+
+    (tmp_path / ".env.ia").write_text("WISP_API_TOKEN=del-archivo\n",
+                                      encoding="utf-8")
+    monkeypatch.setenv("WISP_API_TOKEN", "del-entorno")
+    modulo._load_env(root=str(tmp_path))
+    assert os.environ["WISP_API_TOKEN"] == "del-entorno"
+    monkeypatch.delenv("WISP_API_TOKEN")
+    modulo._load_env(root=str(tmp_path))
+    assert os.environ["WISP_API_TOKEN"] == "del-archivo"
+
+    import src.config_manager as cm
+
+    anterior = cm._config_manager
+    monkeypatch.setattr(cm, "_config_manager", None)
+    try:
+        cfg = modulo._config_manager()
+        assert cfg is not None
+        assert cm.get_config_manager() is cfg
+    finally:
+        monkeypatch.setattr(cm, "_config_manager", anterior)

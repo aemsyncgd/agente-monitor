@@ -29,14 +29,46 @@ from src.redis_store import ClientStore, get_client_store  # noqa: E402
 logger = logging.getLogger(__name__)
 
 
+def _load_env(root=None) -> None:
+    """Carga `.env.ia`/`.env` para usar la credencial vigente (Task 10).
+
+    Sin esto, el script en vivo caía en el token del YAML y podía consultar con
+    una credencial WISP/Influx desactualizada. Lo que ya esté en el entorno
+    gana (`override=False`).
+    """
+    try:
+        from dotenv import load_dotenv
+    except ImportError:
+        return
+    base = Path(root) if root is not None else Path(__file__).resolve().parents[1]
+    for name in (".env.ia", ".env"):
+        path = base / name
+        if path.is_file():
+            load_dotenv(path, override=False)
+
+
+def _config_manager():
+    """ConfigManager listo para usar, inicializado si hace falta."""
+    import os
+
+    from src.config_manager import get_config_manager, init_config_manager
+
+    try:
+        return get_config_manager()
+    except RuntimeError:
+        return init_config_manager(
+            os.environ.get("CONFIG_PATH", "config/config_ia.yaml"),
+            os.environ.get("NODES_PATH", "config/nodes.yaml"),
+        )
+
+
 def _influx_client():
     """InfluxClient conectado con la configuración del entorno."""
     import os
 
-    from src.config_manager import get_config_manager
     from src.storage.influx_client import InfluxClient
 
-    cm = get_config_manager()
+    cm = _config_manager()
     influx = InfluxClient(
         url=os.environ.get("INFLUXDB_URL", cm.config.influxdb.url),
         token=os.environ.get("INFLUXDB_TOKEN", cm.config.influxdb.token),
@@ -109,6 +141,7 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    _load_env()
     influx = _influx_client()
     store = get_client_store()
 

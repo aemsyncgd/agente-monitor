@@ -20,6 +20,27 @@ from .audit import get_audit_logger
 logger = logging.getLogger(__name__)
 
 
+def _load_env(root=None) -> None:
+    """Carga `.env.ia`/`.env` antes de construir WispClient (credencial vigente).
+
+    Un arranque manual del scheduler sin `source .env.ia` dejaba la clave WISP
+    desactualizada: la API ya cargaba el entorno (src/api/main.py) pero el CLI
+    no. Las variables presentes en el entorno tienen prioridad (`override=False`).
+    """
+    try:
+        from dotenv import load_dotenv
+    except ImportError:
+        return
+    base = Path(root) if root is not None else Path(__file__).resolve().parents[1]
+    for name in (".env.ia", ".env"):
+        path = base / name
+        if path.is_file():
+            load_dotenv(path, override=False)
+
+
+_load_env()
+
+
 def _build_scheduler(config):
     rag = get_rag_store() if config.rag.enabled else None
     memory = WispMemory(redis_url=config.redis.url)
