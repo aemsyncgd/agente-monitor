@@ -152,17 +152,82 @@ class ClientSearchService:
                     if hasattr(r["time"], "isoformat") else r["time"]
         return out
 
-    def _serial_by_mac(self, mac: str, hours: int = 168) -> Optional[str]:
-        """Resuelve serial ONU desde onu_mac (tag mac, field onu_serial).
+    def _routeros_tiene_datos(self, hours: int = 168) -> bool:
+        """True si la API de RouterOS entregó MACs PPPoE en la ventana.
 
-        El colector OLT escribe la MAC en MAYÚSCULAS mientras el WISP y el
-        usuario la escriben en minúsculas: se compara normalizando ambos lados
-        para que el cruce no dependa del caso.
+        Sin esos datos la única pista de MAC es la tabla FDB de la OLT, que es
+        muchos-a-muchos: cualquier cruce es degradado y se marca como tal.
+        """
+        bucket = self.influx.bucket
+        flux = (
+            f'from(bucket: "{bucket}") '
+            f'|> range(start: -{hours}h) '
+            f'|> filter(fn: (r) => r["_measurement"] == "routeros_pppoe") '
+            f'|> filter(fn: (r) => r["_field"] == "mac_address") '
+            f'|> limit(n: 1)'
+        )
+        return bool(self._query(flux))
+
+    def _serials_por_mac_mikrotik(self, mac: str, hours: int = 168) -> List[str]:
+        """Seriales con esa MAC PPPoE en RouterOS (fuente autoritativa).
+
+        El colector escribe `mac_address` normalizado (sin separadores) en
+        `routeros_pppoe` y el usuario PPPoE como tag; el serial se obtiene
+        cruzando ese usuario con `clientes_enriquecidos`. Si la API de
+        RouterOS aún no entrega datos, devuelve [] y el llamador degrada a OLT.
         """
         target = _norm_mac(mac)
         if not target:
-            return None
-        mac_re = ":".join([target[i:i + 2] for i in range(0, len(target), 2)])
+            return []
+        bucket = self.influx.bucket
+        flux = (
+            f'from(bucket: "{bucket}") '
+            f'|> range(start: -{hours}h) '
+            f'|> filter(fn: (r) => r["_measurement"] == "routeros_pppoe") '
+            f'|> filter(fn: (r) => r["_field"] == "mac_address") '
+            f'|> group(columns: ["username"]) '
+            f'|> last()'
+        )
+        usuarios: List[str] = []
+        for r in self._query(flux):
+            if _norm_mac(r.get("value")) != target:
+                continue
+            usuario = str(r.get("username") or "").strip().lower()
+            if usuario and usuario not in usuarios:
+                usuarios.append(usuario)
+        if not usuarios:
+            return []
+        alt = "|".join(re.escape(u) for u in sorted(usuarios))
+        flux2 = (
+            f'from(bucket: "{bucket}") '
+            f'|> range(start: -{hours}h) '
+            f'|> filter(fn: (r) => r["_measurement"] == "clientes_enriquecidos") '
+            f'|> filter(fn: (r) => exists r["usuario_pppoe"]) '
+            f'|> filter(fn: (r) => r["usuario_pppoe"] =~ /(?i)^({alt})$/) '
+            f'|> keep(columns: ["serial_onu", "usuario_pppoe"]) '
+            f'|> group(columns: ["serial_onu"]) '
+            f'|> last()'
+        )
+        seriales: List[str] = []
+        for r in self._query(flux2):
+            if str(r.get("usuario_pppoe") or "").strip().lower() not in usuarios:
+                continue
+            serial = _norm_serial(r.get("serial_onu"))
+            if serial and serial not in seriales:
+                seriales.append(serial)
+        return seriales
+
+    def _serials_por_mac_olt(self, mac: str, hours: int = 168) -> List[str]:
+        """Seriales que la OLT asocia a esa MAC en su tabla FDB aprendida.
+
+        La FDB es muchos-a-muchos: una MAC aparece en cientos de ONUs y una
+        ONU aprende decenas de MACs. Sólo es útil si el cruce es único; tomar
+        el primero convertiría un dato ruidoso en una ficha falsa.
+        """
+        target = _norm_mac(mac)
+        if not target:
+            return []
+        mac_re = ":".join([target[i:i + 2] for i in range(0, 12, 2)])
         bucket = self.influx.bucket
         flux = (
             f'from(bucket: "{bucket}") '
@@ -170,14 +235,50 @@ class ClientSearchService:
             f'|> filter(fn: (r) => r["_measurement"] == "onu_mac") '
             f'|> filter(fn: (r) => r["mac"] =~ /(?i)^({mac_re})$/) '
             f'|> filter(fn: (r) => r["_field"] == "onu_serial") '
+            f'|> group(columns: ["value"]) '
             f'|> last()'
         )
-        rows = self._query(flux)
-        for r in rows:
+        seriales: List[str] = []
+        for r in self._query(flux):
+            if _norm_mac(r.get("mac")) != target:
+                continue
             serial = _norm_serial(r.get("value"))
-            if serial:
-                return serial
-        return None
+            if serial and serial not in seriales:
+                seriales.append(serial)
+        return seriales
+
+    def _serials_por_mac(self, mac: str, hours: int = 168) -> List[str]:
+        """Candidatos por MAC, en orden de precedencia: MikroTik → enriquecidos → OLT.
+
+        Se devuelven TODOS los candidatos, nunca el primero: el llamador decide
+        si el cruce es inequívoco. Una MAC puede pertenecer a varios clientes
+        en la FDB de la OLT y en la base enriquecida que la deriva de ella.
+        """
+        seriales = self._serials_por_mac_mikrotik(mac, hours)
+        if seriales:
+            return seriales
+        target = _norm_mac(mac)
+        filas = self._enriched_by_ident(set(), {mac}, hours)
+        seriales = []
+        for r in filas:
+            if _norm_mac(r.get("mac")) != target:
+                continue
+            serial = _norm_serial(r.get("serial_onu"))
+            if serial and serial not in seriales:
+                seriales.append(serial)
+        if seriales:
+            return seriales
+        return self._serials_por_mac_olt(mac, hours)
+
+    def _serial_by_mac(self, mac: str, hours: int = 168) -> Optional[str]:
+        """Serial ONU para una MAC sólo si el cruce es inequívoco.
+
+        Varios clientes pueden compartir la MAC en la FDB de la OLT. Ante
+        ambigüedad devuelve None: una ficha errónea es peor que no mostrar
+        ninguna.
+        """
+        seriales = self._serials_por_mac(mac, hours)
+        return seriales[0] if len(seriales) == 1 else None
 
     def _mac_by_serial(self, serial: str, hours: int = 48) -> Optional[str]:
         """Resuelve la MAC aprendida del cliente desde la base enriquecida
@@ -266,12 +367,18 @@ class ClientSearchService:
         La ficha está siempre laxa con lo que se tenga: si WISP no responde
         pero hay estado óptico, se devuelve ficha parcial con source.
         """
+        # Sin API de RouterOS la MAC se resuelve contra la FDB de la OLT, que
+        # es muchos-a-muchos: la ficha se entrega pero se marca como degradada.
+        aviso = {}
+        if mac and _is_mac(mac) and not self._routeros_tiene_datos():
+            aviso = {"advertencia": "sin_credencial"}
+
         cache_key = self._cache_key(serial=serial, documento=documento,
                                     mac=mac, nombre=nombre)
         if cache_key in self._cache:
             ts, cached = self._cache[cache_key]
             if time.time() - ts < _CACHE_TTL_SECONDS:
-                return {"found": cached is not None, "ficha": cached}
+                return {"found": cached is not None, "ficha": cached, **aviso}
 
         wisp_cli: Optional[dict] = None
         eff_serial = _norm_serial(serial)
@@ -290,7 +397,15 @@ class ClientSearchService:
                 wisp_cli = fetched
                 eff_serial = _norm_serial(fetched.get("serial_onu"))
         elif mac:
-            eff_serial = self._serial_by_mac(str(mac).lower()) or ""
+            candidatos = self._serials_por_mac(str(mac), hours=168)
+            if len(candidatos) > 1:
+                return {
+                    "found": False, "ficha": None,
+                    "motivo": "mac_ambigua",
+                    "candidatos": len(candidatos),
+                    "historico_30d": {}, "infraestructura": [],
+                }
+            eff_serial = candidatos[0] if candidatos else ""
             if eff_serial:
                 try:
                     wisp_cli = self.wisp.fetch_by_serial(eff_serial)
@@ -311,7 +426,7 @@ class ClientSearchService:
                                   mac=mac, optical=optical)
         found = ficha is not None
         self._cache[cache_key] = (time.time(), ficha)
-        return {"found": found, "ficha": ficha}
+        return {"found": found, "ficha": ficha, **aviso}
 
     @staticmethod
     def _cache_key(**parts) -> str:
@@ -687,6 +802,11 @@ class ClientSearchService:
         if not cleaned:
             return {"results": [], "total": 0, "truncated": truncated}
 
+        # Sin API de RouterOS la MAC se resuelve contra la FDB de la OLT, que
+        # es muchos-a-muchos: se calcula una vez y se marca cada ficha MAC.
+        mac_queries = {q for q in cleaned if _is_mac(q)}
+        sin_credencial = bool(mac_queries) and not self._routeros_tiene_datos()
+
         # 1) Resolver cada consulta -> enriched row (1 consulta)
         resolved = self._enriched_lookup(cleaned)  # q -> enriched|None
         # 2ª pasada: identificadores/MAC sin fila o sin nombre -> ventana
@@ -701,6 +821,7 @@ class ClientSearchService:
         missing = [
             q for q in cleaned
             if not _row_nombre(resolved.get(q))
+            and not (resolved.get(q) or {}).get("_ambiguo")
             and not _looks_like_name(q)
         ]
         if missing:
@@ -717,6 +838,8 @@ class ClientSearchService:
 
         for q in cleaned:
             row = resolved.get(q)
+            if (row or {}).get("_ambiguo"):
+                continue
             sn = _norm_serial((row or {}).get("serial_onu") or "")
             if not sn:
                 # fallback por nombre/documento/mac-vivo sólo si no cruzó
@@ -750,6 +873,15 @@ class ClientSearchService:
         found = 0
         for q in cleaned:
             row = resolved.get(q) or {}
+            if row.get("_ambiguo"):
+                results.append({
+                    "query": q, "found": False, "ficha": None,
+                    "motivo": "mac_ambigua",
+                    "candidatos": int(row.get("candidatos") or 0),
+                    "fuente": row.get("fuente") or "",
+                    "historico_30d": {}, "infraestructura": [],
+                })
+                continue
             sn = _norm_serial(row.get("serial_onu") or "") or self._resolve_fallback(q) or ""
             if not sn:
                 nq = _norm_serial(q)
@@ -776,10 +908,13 @@ class ClientSearchService:
                     d = infra.get((cand or "").strip().upper())
                     if d and d not in devices:
                         devices.append(d)
-            results.append({
+            item = {
                 "query": q, "found": True, "ficha": ficha,
                 "historico_30d": hist, "infraestructura": devices,
-            })
+            }
+            if q in mac_queries and sin_credencial:
+                item["advertencia"] = "sin_credencial"
+            results.append(item)
         return {"results": results, "total": len(results),
                 "found": found, "truncated": truncated}
 
@@ -924,10 +1059,26 @@ class ClientSearchService:
                         hit = rec
                         break
             if not hit and _is_mac(q):
-                for sn, rec in by_serial.items():
-                    if _norm_mac(rec.get("mac")) == mq:
-                        hit = rec
-                        break
+                # MikroTik es autoritativo y resuelve la colisión de la FDB.
+                mk = self._serials_por_mac_mikrotik(q, hours)
+                if len(mk) == 1:
+                    hit = by_serial.get(mk[0]) or {"serial_onu": mk[0]}
+                elif len(mk) > 1:
+                    out[q] = {"_ambiguo": True, "candidatos": len(mk),
+                              "fuente": "mikrotik"}
+                    continue
+                else:
+                    candidatos = [
+                        sn for sn, rec in by_serial.items()
+                        if _norm_mac(rec.get("mac")) == mq
+                    ]
+                    if len(candidatos) == 1:
+                        hit = by_serial[candidatos[0]]
+                    elif len(candidatos) > 1:
+                        out[q] = {"_ambiguo": True,
+                                  "candidatos": len(candidatos),
+                                  "fuente": "enriquecidos"}
+                        continue
             if not hit:
                 ql = q.lower()
                 for sn, rec in by_serial.items():

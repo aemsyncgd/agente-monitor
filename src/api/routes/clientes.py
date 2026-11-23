@@ -483,6 +483,14 @@ async def cliente_vital(body: VitalRequest, request: Request):
         serial=body.serial, documento=body.documento,
         mac=body.mac, nombre=body.nombre,
     ) or {}
+    # La MAC de la FDB de la OLT es muchos-a-muchos: devolver el primer cliente
+    # sería una ficha falsa. El motivo viaja hasta la UI para que pida otro dato.
+    if res.get("motivo") == "mac_ambigua":
+        return {
+            "found": False, "motivo": "mac_ambigua",
+            "candidatos": int(res.get("candidatos") or 0),
+            "ficha": None,
+        }
     ficha = res.get("ficha") if res.get("found") else None
     # Un ciclo OLT-only produce fichas sin identidad. El lector canónico
     # completa con WISP vivo o con el último dato conocido del histórico.
@@ -503,7 +511,10 @@ async def cliente_vital(body: VitalRequest, request: Request):
                 ficha = canonico["ficha"]
     if not ficha:
         raise HTTPException(status_code=404, detail="Cliente no encontrado")
-    return {"found": True, "ficha": _apply_masking(ficha, role)}
+    respuesta = {"found": True, "ficha": _apply_masking(ficha, role)}
+    if res.get("advertencia"):
+        respuesta["advertencia"] = res["advertencia"]
+    return respuesta
 
 
 @router.post("/grupo/analizar", response_model=dict)

@@ -485,3 +485,151 @@ class TestSegundaPasada168h:
         monkeypatch.setattr(svc, "_enriched_by_name", fake_name)
         svc.find_many(["PEDRO JOSE"])
         assert hours_seen == [24]
+
+
+MAC_KARELIS = "94:FF:61:4B:4E:45"
+
+
+class TestResolucionMac:
+    """Una MAC no identifica a un cliente: es una tabla FDB muchos-a-muchos."""
+
+    def test_mac_compartida_no_devuelve_cliente_arbitrario(self):
+        svc, _ = _mk({"clientes_enriquecidos": [
+            _enriched(S1, mac=MAC_KARELIS, nombre="KARELIS YAQUELIN PADRON ZAMBRANO"),
+            _enriched(S2, mac=MAC_KARELIS, nombre="ELVIS DAVID MOLINA GARBAN"),
+        ]})
+        res = svc.find_many([MAC_KARELIS])["results"][0]
+        assert res["found"] is False
+        assert res["ficha"] is None
+        assert res["motivo"] == "mac_ambigua"
+        assert res["candidatos"] == 2
+
+    def test_mac_unica_devuelve_cliente_correcto(self):
+        svc, _ = _mk({"clientes_enriquecidos": [
+            _enriched(S1, mac=MAC_KARELIS, nombre="KARELIS YAQUELIN PADRON ZAMBRANO"),
+        ]})
+        res = svc.find_many([MAC_KARELIS])["results"][0]
+        assert res["found"] is True
+        assert res["ficha"]["serial_onu"] == S1
+
+    def test_mikrotik_gana_sobre_fdb_ambigua(self):
+        svc, _ = _mk({
+            "clientes_enriquecidos": [
+                _enriched(S2, mac=MAC_KARELIS, usuario_pppoe="elvism"),
+                _enriched(S1, mac=MAC_KARELIS, usuario_pppoe="karelisp"),
+            ],
+            "routeros_pppoe": [
+                {"measurement": "routeros_pppoe", "field": "mac_address",
+                 "value": "94ff614b4e45", "username": "karelisp",
+                 "time": "2026-11-23T10:00:00+00:00"},
+            ],
+            "onu_mac": [
+                {"measurement": "onu_mac", "field": "onu_serial", "value": S2,
+                 "mac": MAC_KARELIS},
+                {"measurement": "onu_mac", "field": "onu_serial", "value": S1,
+                 "mac": MAC_KARELIS},
+            ],
+        })
+        res = svc.find_many([MAC_KARELIS])["results"][0]
+        assert res["found"] is True
+        assert res["ficha"]["serial_onu"] == S1
+
+    def test_find_por_mac_ambigua_devuelve_motivo(self):
+        svc, _ = _mk({"clientes_enriquecidos": [
+            _enriched(S1, mac=MAC_KARELIS),
+            _enriched(S2, mac=MAC_KARELIS),
+        ]})
+        res = svc.find(mac=MAC_KARELIS)
+        assert res["found"] is False
+        assert res["ficha"] is None
+        assert res["motivo"] == "mac_ambigua"
+
+    def test_serial_by_mac_con_fdb_ambigua_devuelve_none(self):
+        svc, _ = _mk({"onu_mac": [
+            {"measurement": "onu_mac", "field": "onu_serial", "value": S1,
+             "mac": MAC_KARELIS},
+            {"measurement": "onu_mac", "field": "onu_serial", "value": S2,
+             "mac": MAC_KARELIS},
+        ]})
+        assert svc._serial_by_mac(MAC_KARELIS) is None
+
+    def test_mac_por_fdb_marca_sin_credencial(self):
+        """Sin API de RouterOS el cruce por FDB es degradado, no autoritativo."""
+        svc, _ = _mk({"clientes_enriquecidos": [
+            _enriched(S1, mac=MAC_KARELIS,
+                      value="KARELIS YAQUELIN PADRON ZAMBRANO"),
+        ]})
+        res = svc.find_many([MAC_KARELIS])["results"][0]
+        assert res["found"] is True
+        assert res["advertencia"] == "sin_credencial"
+
+    def test_find_por_mac_fdb_marca_sin_credencial(self):
+        svc, _ = _mk({"clientes_enriquecidos": [
+            _enriched(S1, mac=MAC_KARELIS,
+                      value="KARELIS YAQUELIN PADRON ZAMBRANO"),
+        ]})
+        res = svc.find(mac=MAC_KARELIS)
+        assert res["found"] is True
+        assert res["advertencia"] == "sin_credencial"
+
+    def test_mac_por_mikrotik_no_marca_sin_credencial(self):
+        svc, _ = _mk({
+            "clientes_enriquecidos": [
+                _enriched(S1, mac=MAC_KARELIS, usuario_pppoe="karelisp",
+                          value="KARELIS YAQUELIN PADRON ZAMBRANO"),
+            ],
+            "routeros_pppoe": [
+                {"measurement": "routeros_pppoe", "field": "mac_address",
+                 "value": "94ff614b4e45", "username": "karelisp"},
+            ],
+        })
+        res = svc.find_many([MAC_KARELIS])["results"][0]
+        assert res["found"] is True
+        assert "advertencia" not in res
+
+    # Regresión: la ambigüedad de la MAC no debe contaminar otras búsquedas.
+    def test_serial_karelis_no_afectado_por_ambiguedad_mac(self):
+        karelis = "CMDCB00ACA31"
+        elvis = "ADCGC46B2CBB"
+        svc, _ = _mk({"clientes_enriquecidos": [
+            _enriched(karelis, mac=MAC_KARELIS,
+                      value="KARELIS YAQUELIN PADRON ZAMBRANO"),
+            _enriched(elvis, mac=MAC_KARELIS,
+                      value="ELVIS DAVID MOLINA GARBAN"),
+        ]})
+        res = svc.find_many([karelis])["results"][0]
+        assert res["found"] is True
+        assert res["ficha"]["serial_onu"] == karelis
+        assert res["ficha"]["nombre"] == "KARELIS YAQUELIN PADRON ZAMBRANO"
+
+    def test_serial_elvis_no_afectado_por_ambiguedad_mac(self):
+        karelis = "CMDCB00ACA31"
+        elvis = "ADCGC46B2CBB"
+        svc, _ = _mk({"clientes_enriquecidos": [
+            _enriched(karelis, mac=MAC_KARELIS,
+                      value="KARELIS YAQUELIN PADRON ZAMBRANO"),
+            _enriched(elvis, mac=MAC_KARELIS,
+                      value="ELVIS DAVID MOLINA GARBAN"),
+        ]})
+        res = svc.find_many([elvis])["results"][0]
+        assert res["found"] is True
+        assert res["ficha"]["serial_onu"] == elvis
+        assert res["ficha"]["nombre"] == "ELVIS DAVID MOLINA GARBAN"
+
+    def test_documento_y_nombre_ignoran_ambiguedad_mac(self):
+        svc, _ = _mk(
+            {"clientes_enriquecidos": [
+                _enriched(S1, mac=MAC_KARELIS, documento="V-11111111",
+                          value="KARELIS YAQUELIN PADRON ZAMBRANO"),
+                _enriched(S2, mac=MAC_KARELIS, documento="V-22222222",
+                          value="ELVIS DAVID MOLINA GARBAN"),
+            ]},
+            docs={"V-22222222": {"serial_onu": S2,
+                                 "nombre": "ELVIS DAVID MOLINA GARBAN"}},
+        )
+        por_doc = svc.find_many(["V-22222222"])["results"][0]
+        assert por_doc["found"] is True
+        assert por_doc["ficha"]["serial_onu"] == S2
+        por_nombre = svc.find_many(["ELVIS DAVID MOLINA GARBAN"])["results"][0]
+        assert por_nombre["found"] is True
+        assert por_nombre["ficha"]["serial_onu"] == S2

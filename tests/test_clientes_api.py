@@ -371,6 +371,50 @@ def test_vital_no_encontrado(monkeypatch):
         assert resp.status_code == 404
 
 
+class _FakeClientSearchMacAmbigua(_FakeClientSearch):
+    def find(self, **kw):
+        if kw.get("mac"):
+            return {"found": False, "ficha": None,
+                    "motivo": "mac_ambigua", "candidatos": 746}
+        return super().find(**kw)
+
+
+class _FakeClientSearchMacDegradada(_FakeClientSearch):
+    def find(self, **kw):
+        if kw.get("mac"):
+            return {"found": True, "ficha": dict(_FICHA_VITAL),
+                    "advertencia": "sin_credencial"}
+        return super().find(**kw)
+
+
+def test_vital_mac_ambigua_devuelve_motivo(monkeypatch):
+    """Una MAC de la FDB no puede resolverse a un cliente arbitrario."""
+    monkeypatch.setattr(clientes_route, "_get_client_search",
+                        lambda: _FakeClientSearchMacAmbigua())
+    app = FastAPI()
+    app.include_router(router)
+    with TestClient(app) as c:
+        resp = c.post("/api/clientes/vital",
+                      json={"mac": "94:FF:61:4B:4E:45"})
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["found"] is False
+        assert data["motivo"] == "mac_ambigua"
+        assert data["candidatos"] == 746
+
+
+def test_vital_mac_fdb_marca_sin_credencial(monkeypatch):
+    monkeypatch.setattr(clientes_route, "_get_client_search",
+                        lambda: _FakeClientSearchMacDegradada())
+    app = FastAPI()
+    app.include_router(router)
+    with TestClient(app) as c:
+        resp = c.post("/api/clientes/vital",
+                      json={"mac": "94:FF:61:4B:4E:45"})
+        assert resp.status_code == 200
+        assert resp.json()["advertencia"] == "sin_credencial"
+
+
 class FakeServiceConFichaRich:
     def get(self, **kw):
         return {
