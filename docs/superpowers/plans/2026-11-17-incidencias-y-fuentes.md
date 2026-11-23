@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- API MikroTik permanece **desactivada (`use_api: false`)**; no se instala `routeros_api` ni se escriben `routeros_pppoe`/`routeros_dhcp`.
+- API MikroTik en **modo solo lectura**: `routeros_api` instalado; cuando no hay credenciales o `use_api: false` se degrada con `sin_credencial`, nunca se finge MAC autoritativa. La MAC canónica de cliente es `routeros_pppoe.mac_address`; la FDB de la OLT (`onu_mac.mac`) es ruido muchos-a-muchos y no identifica clientes.
 - CZWisp tiene clave válida (HTTP 200 verificada el 17-nov); toda fuente puede degradarse y debe declararse, nunca fingirse.
 - El último dato conocido se muestra siempre con fecha y procedencia; la única excepción es reasignación confirmada (spec §7.7).
 - Ningún ciclo puede escribir campos/tags vacíos encima de un expediente con datos (spec §7.2).
@@ -179,7 +179,9 @@ Expected: FAIL (`ModuleNotFoundError`).
 
 - [ ] **Step 3: Implement `src/ficha_service.py`**
 
-`get` resuelve en orden: WISP vivo por serial/documento, histórico Influx por serial, Redis por alias, y fusiona con `merge_ficha` dando prioridad a vivo. `historico_por_serial` consulta `clientes_enriquecidos` con `range(start: 1970-01-01T00:00:00Z)`, filtro de tag `serial_onu == <serial>` y `last()` por campo; devuelve dict de campo→valor con `_time`. Si no hay nada, `found=False` y `fuentes` indica cuáles se consultaron. Reutiliza `normalize_client` si el objeto WISP viene crudo.
+`get` resuelve en orden: OLT (serial/PON/estado) → MikroTik (PPPoE/MAC) → CZWisp (identidad civil), con histórico Influx y Redis como respaldo no destructivo; fusiona con `merge_ficha` dando prioridad a la fuente de mayor precedencia para cada campo (§7.2 de la spec). `historico_por_serial` consulta `clientes_enriquecidos` con `range(start: 1970-01-01T00:00:00Z)`, filtro de tag `serial_onu == <serial>` y `last()` por campo; devuelve dict de campo→valor con `_time`. Si no hay nada, `found=False` y `fuentes` indica cuáles se consultaron. Reutiliza `normalize_client` si el objeto WISP viene crudo.
+
+**Regla de MAC (fix de ambigüedad):** la resolución por MAC no toma el primer resultado. Busca primero en `routeros_pppoe.mac_address` y, sólo en su ausencia, cruza la FDB; exige coincidencia única (`mac_ambigua` si hay varias) y marca `sin_credencial` cuando no hay datos de PPPoE. Tests de regresión: `94:FF:61:4B:4E:45` y `54:84:dc:2c:8f:8c` no pueden devolver un cliente arbitrario; seriales `CMDCb00aca31` (KARELIS) y `ADCGC46B2CBB` (ELVIS), documento y nombre siguen resolviendo.
 
 - [ ] **Step 4: Run test to verify it passes**
 

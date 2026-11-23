@@ -273,11 +273,13 @@ Reglas de fusión, en orden:
 
 1. **Vivo > histórico**, pero **nunca vacío sobre lleno**. Un valor vacío no participa en la fusión; solo puede aportar el sello “revisado y sigue vacío”.
 2. **Prioridad por campo** (no por fuente global): identidad civil (nombre, documento, dirección, teléfono) la manda WISP; red (usuario PPPoE, IP, MAC, plan activo) la manda MikroTik; ubicación (OLT, PON, índice, modelo) la manda la OLT; estado óptico, la OLT. Si dos fuentes discrepan, gana la de mayor prioridad y se guarda la discrepancia como evidencia.
+   - **Precedencia global ante discrepancia del mismo campo:** OLT → MikroTik → CZWisp. CZWisp está desactualizada: aporta identidad civil, pero no gana a una lectura reciente de OLT o MikroTik.
+   - **MAC de cliente:** la única fuente autoritativa es `routeros_pppoe.mac_address` (MikroTik). La tabla FDB de la OLT (`onu_mac.mac`, heredada por `clientes_enriquecidos.mac`) es muchos-a-muchos — una MAC aparece en cientos de seriales y un serial aprende decenas de MACs — y **no identifica clientes**. Un cruce por MAC exige coincidencia única; si hay varias coincidencias se devuelve `mac_ambigua` (sin cliente), nunca el primero. Sin datos de PPPoE se marca `sin_credencial` y el cruce por FDB se entrega como degradado.
 3. **Cada campo lleva su fecha.** La UI muestra “actualizado hace X” y marca en ámbar lo que supera el umbral de su fuente (p. ej. identidad > 7 días).
 4. **Sin caducidad destructiva.** El último valor bueno no se borra por antigüedad; se etiqueta.
 5. **Una identidad, una ficha.** Clave canónica = documento si existe, si no serial. Los alias (serial, MAC, usuario, cédula) se indexan hacia esa clave; nunca se crean dos fichas para el mismo cliente.
 
-El expediente se escribe en Redis con la estructura anterior y se materializa en Influx para historia. La búsqueda resuelve en este orden: alias exacto → serial → MAC → usuario → documento → nombre (con límite), y **siempre** devuelve la misma ficha que `/vital` y que usa Incidencias.
+El expediente se escribe en Redis con la estructura anterior y se materializa en Influx para historia. La búsqueda resuelve en este orden: alias exacto → serial → documento → nombre (con límite) → MAC (sólo si es única y autoritativa), y **siempre** devuelve la misma ficha que `/vital` y que usa Incidencias. La ruta MAC nunca elige un cliente arbitrario: resuelve primero por PPPoE de MikroTik, exige unicidad y degrada con `sin_credencial` cuando no hay API.
 
 **Límite de la ruta única:** la usan todos los consumidores que devuelven una ficha o atribuyen un cliente (búsqueda, `/vital`, `/vital/batch`, grupos, incidencias, `client_search`, notificador, agente). Las consultas de agregación masiva (tráfico, óptico de miles de ONUs, reportes, detección de fallos) siguen leyendo Influx por su cuenta; son mediciones, no identidad de cliente (§5.2.3).
 
