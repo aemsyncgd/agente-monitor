@@ -173,8 +173,13 @@ class ClientSearchService:
 
         El colector escribe `mac_address` normalizado (sin separadores) en
         `routeros_pppoe` y el usuario PPPoE como tag; el serial se obtiene
-        cruzando ese usuario con `clientes_enriquecidos`. Si la API de
-        RouterOS aún no entrega datos, devuelve [] y el llamador degrada a OLT.
+        cruzando ese usuario con el tag `usuario_pppoe` de `wisp_clients`,
+        que es donde ese dato existe de verdad. `clientes_enriquecidos` no
+        lo publica, así que usarlo aquí rompía la cadena incluso con API activa.
+
+        Un usuario con más de un serial se descarta: elegir el primero es
+        justo lo que producía fichas falsas. Si la API de RouterOS aún no
+        entrega datos, devuelve [] y el llamador degrada a OLT/FDB.
         """
         target = _norm_mac(mac)
         if not target:
@@ -201,21 +206,29 @@ class ClientSearchService:
         flux2 = (
             f'from(bucket: "{bucket}") '
             f'|> range(start: -{hours}h) '
-            f'|> filter(fn: (r) => r["_measurement"] == "clientes_enriquecidos") '
+            f'|> filter(fn: (r) => r["_measurement"] == "wisp_clients") '
             f'|> filter(fn: (r) => exists r["usuario_pppoe"]) '
             f'|> filter(fn: (r) => r["usuario_pppoe"] =~ /(?i)^({alt})$/) '
             f'|> keep(columns: ["serial_onu", "usuario_pppoe"]) '
-            f'|> group(columns: ["serial_onu"]) '
+            f'|> group(columns: ["usuario_pppoe", "serial_onu"]) '
             f'|> last()'
         )
-        seriales: List[str] = []
+        por_usuario: Dict[str, set] = {}
         for r in self._query(flux2):
-            if str(r.get("usuario_pppoe") or "").strip().lower() not in usuarios:
+            usuario = str(r.get("usuario_pppoe") or "").strip().lower()
+            if usuario not in usuarios:
                 continue
             serial = _norm_serial(r.get("serial_onu"))
-            if serial and serial not in seriales:
-                seriales.append(serial)
-        return seriales
+            if serial:
+                por_usuario.setdefault(usuario, set()).add(serial)
+        seriales: set = set()
+        for usuario in usuarios:
+            candidatos = por_usuario.get(usuario) or set()
+            # Un usuario reasignado a dos ONUs no identifica a nadie: se
+            # descarta y el llamador decide entre FDB/ambigüedad.
+            if len(candidatos) == 1:
+                seriales.update(candidatos)
+        return sorted(seriales)
 
     def _serials_por_mac_olt(self, mac: str, hours: int = 168) -> List[str]:
         """Seriales que la OLT asocia a esa MAC en su tabla FDB aprendida.

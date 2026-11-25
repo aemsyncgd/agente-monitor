@@ -3,7 +3,7 @@
 Tests de ClientSearchService.find_many: busqueda multi-cliente con coste de
 consultas constante respecto al numero de clientes.
 """
-from src.client_search import ClientSearchService, _MAX_BATCH
+from src.client_search import ClientSearchService, _MAX_BATCH, _norm_mac
 
 
 class CountingInflux:
@@ -490,6 +490,19 @@ class TestSegundaPasada168h:
 MAC_KARELIS = "94:FF:61:4B:4E:45"
 
 
+def _wisp_user(usuario, serial, documento, nombre="CLIENTE PRUEBA"):
+    """Fila de wisp_clients: aquí está el tag usuario_pppoe con datos reales."""
+    return {
+        "measurement": "wisp_clients",
+        "serial_onu": serial,
+        "documento": documento,
+        "usuario_pppoe": usuario,
+        "field": "nombre",
+        "value": nombre,
+        "time": "2026-11-23T10:00:00+00:00",
+    }
+
+
 class TestResolucionMac:
     """Una MAC no identifica a un cliente: es una tabla FDB muchos-a-muchos."""
 
@@ -523,6 +536,7 @@ class TestResolucionMac:
                  "value": "94ff614b4e45", "username": "karelisp",
                  "time": "2026-11-23T10:00:00+00:00"},
             ],
+            "wisp_clients": [_wisp_user("karelisp", S1, "V-11111111")],
             "onu_mac": [
                 {"measurement": "onu_mac", "field": "onu_serial", "value": S2,
                  "mac": MAC_KARELIS},
@@ -582,10 +596,82 @@ class TestResolucionMac:
                 {"measurement": "routeros_pppoe", "field": "mac_address",
                  "value": "94ff614b4e45", "username": "karelisp"},
             ],
+            "wisp_clients": [_wisp_user("karelisp", S1, "V-11111111")],
         })
         res = svc.find_many([MAC_KARELIS])["results"][0]
         assert res["found"] is True
         assert "advertencia" not in res
+
+    # Regresión: la MAC PPPoE se resuelve por usuario, no por la FDB ruidosa.
+    def test_mac_real_adrianny_resuelve_por_usuario_en_wisp_clients(self):
+        mac, serial = "00:EB:D8:0F:B4:93", "VSOL00E58F09"
+        svc, _ = _mk(self._caso_pppoe(
+            mac, "adriannyb", serial, "18586733",
+            "ADRIANNY DEL VALLE BOLAÑOS RONDON"))
+        res = svc.find_many([mac])["results"][0]
+        assert res["found"] is True
+        assert res["ficha"]["serial_onu"] == serial
+        assert res["ficha"]["documento"] == "18586733"
+        assert res["ficha"]["nombre"] == "ADRIANNY DEL VALLE BOLAÑOS RONDON"
+        assert "advertencia" not in res
+
+    def test_mac_real_corina_resuelve_por_usuario_en_wisp_clients(self):
+        mac, serial = "94:FF:61:64:C6:95", "CMDCB00A2497"
+        svc, _ = _mk(self._caso_pppoe(
+            mac, "corinaq", serial, "27117346",
+            "CORINA DEL VALLE QUIARO CHAVEZ"))
+        res = svc.find_many([mac])["results"][0]
+        assert res["found"] is True
+        assert res["ficha"]["serial_onu"] == serial
+        assert res["ficha"]["documento"] == "27117346"
+        assert "advertencia" not in res
+
+    def test_usuario_pppoe_con_dos_seriales_no_elige_arbitrariamente(self):
+        mac = "00:EB:D8:0F:B4:93"
+        svc, _ = _mk({
+            "clientes_enriquecidos": [
+                _enriched(S1, value="CLIENTE UNO"),
+                _enriched(S2, value="CLIENTE DOS"),
+            ],
+            "routeros_pppoe": [
+                {"measurement": "routeros_pppoe", "field": "mac_address",
+                 "value": _norm_mac(mac), "username": "compartido"},
+            ],
+            "wisp_clients": [
+                _wisp_user("compartido", S1, "V-11111111"),
+                _wisp_user("compartido", S2, "V-22222222"),
+            ],
+            "onu_mac": [
+                {"measurement": "onu_mac", "field": "onu_serial", "value": S1,
+                 "mac": mac},
+                {"measurement": "onu_mac", "field": "onu_serial", "value": S2,
+                 "mac": mac},
+            ],
+        })
+        res = svc.find_many([mac])["results"][0]
+        assert res["found"] is False
+        assert res["ficha"] is None
+
+    @staticmethod
+    def _caso_pppoe(mac, usuario, serial, documento, nombre):
+        return {
+            "clientes_enriquecidos": [
+                _enriched(serial, documento=documento,
+                          mac="48:35:2e:38:cd:39", value=nombre),
+            ],
+            "routeros_pppoe": [
+                {"measurement": "routeros_pppoe", "field": "mac_address",
+                 "value": _norm_mac(mac), "username": usuario,
+                 "time": "2026-11-23T10:00:00+00:00"},
+            ],
+            "wisp_clients": [_wisp_user(usuario, serial, documento, nombre)],
+            "onu_mac": [
+                {"measurement": "onu_mac", "field": "onu_serial", "value": S1,
+                 "mac": mac},
+                {"measurement": "onu_mac", "field": "onu_serial", "value": S2,
+                 "mac": mac},
+            ],
+        }
 
     # Regresión: la ambigüedad de la MAC no debe contaminar otras búsquedas.
     def test_serial_karelis_no_afectado_por_ambiguedad_mac(self):
