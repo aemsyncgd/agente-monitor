@@ -1,0 +1,99 @@
+/* LayerChart apila sus estilos en @layer base/components: registramos el orden antes que Tailwind. */
+@layer theme, base, components, utilities;
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Tema oscuro compartido por uPlot y LayerChart. */
+.lc-root-container {
+  --color-primary: #60a5fa;
+  --color-surface-100: #0b1220;
+  --color-surface-200: #152135;
+  --color-surface-300: #1e2d45;
+  --color-surface-content: #dbe5f1;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+  body {
+    @apply bg-surface-950 text-surface-200 font-sans;
+  }
+  ::selection {
+    @apply bg-info/30 text-white;
+  }
+  /* Scrollbars discretas para pantallas 24/7 */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #2b3d57 transparent;
+  }
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: #2b3d57;
+    border-radius: 9999px;
+  }
+}
+
+@layer components {
+  .panel {
+    @apply rounded-xl border border-surface-700/70 bg-surface-900/80 shadow-panel;
+  }
+  .panel-header {
+    @apply flex items-center justify-between gap-3 border-b border-surface-700/60 px-4 py-3;
+  }
+  .panel-title {
+    @apply text-xs font-semibold uppercase tracking-[0.14em] text-surface-400;
+  }
+  .label {
+    @apply text-[11px] font-medium uppercase tracking-wider text-surface-400;
+  }
+  .input {
+    @apply w-full rounded-lg border border-surface-700 bg-surface-850 px-3 py-2 text-sm text-surface-200 outline-none transition focus:border-info/70 focus:ring-1 focus:ring-info/40;
+  }
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-surface-700 bg-surface-800 px-3 py-2 text-sm font-medium text-surface-200 transition hover:border-surface-500 hover:bg-surface-700 disabled:cursor-not-allowed disabled:opacity-40;
+  }
+  .btn-primary {
+    @apply border-info/40 bg-info/15 text-blue-100 hover:border-info/70 hover:bg-info/25;
+  }
+  .btn-danger {
+    @apply border-crit/40 bg-crit/10 text-red-200 hover:border-crit/70 hover:bg-crit/20;
+  }
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Modo TV: el cursor se oculta tras inactividad (ver TvFrame.svelte). */
+body.tv-cursor-hidden,
+body.tv-cursor-hidden * {
+  cursor: none !important;
+}
+
+@keyframes tv-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.8); }
+}
+
+.tv-pulse {
+  animation: tv-pulse 2s ease-in-out infinite;
+}
+
+.tv-grid {
+  background-image:
+    linear-gradient(rgba(148, 163, 184, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.035) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tv-grid,
+  .tv-pulse {
+    animation: none !important;
+  }
+}

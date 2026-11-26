@@ -1,0 +1,178 @@
+<script lang="ts">
+  import { browser } from '$app/environment';
+  import { onMount } from 'svelte';
+  import { base } from '$app/paths';
+  import { page } from '$app/stores';
+  import { localPath, navigation, isGroup, type NavItem } from '$lib/config/navigation';
+  import { canAccess } from '$lib/auth/permissions';
+  import { auth } from '$lib/stores/auth';
+  import { snapshot } from '$lib/stores/snapshot';
+  import NavIcon from './NavIcon.svelte';
+
+  export let mobileOpen = false;
+  export let collapsed = false;
+  export let onClose: () => void = () => {};
+
+  let expanded: Record<string, boolean> = { nodes: true, tv: false };
+
+  onMount(() => {
+    if (browser) collapsed = localStorage.getItem('monitor.sidebar.collapsed') === '1';
+  });
+
+  function toggleCollapsed(): void {
+    collapsed = !collapsed;
+    if (browser) localStorage.setItem('monitor.sidebar.collapsed', collapsed ? '1' : '0');
+  }
+
+  function href(path: string): string {
+    return path === '/' ? `${base}/` : `${base}${path}`;
+  }
+
+  /** Las secciones protegidas siguen visibles; al pulsarlas se pide la API key. */
+  function target(path: string): string {
+    return allowed(path) ? href(path) : `${base}/login?next=${encodeURIComponent(path)}`;
+  }
+
+  function active(path: string): boolean {
+    const current = localPath($page.url.pathname);
+    return path === '/' ? current === '/' : current === path || current.startsWith(`${path}/`);
+  }
+
+  function allowed(path: string): boolean {
+    return canAccess($auth.session, path);
+  }
+
+  function badge(item: NavItem): string {
+    if (item.badge === 'alerts') return String($snapshot.summary.criticalAlerts + $snapshot.summary.warningAlerts);
+    if (item.badge === 'offline') return String($snapshot.summary.offlineDevices);
+    return '';
+  }
+
+  function navigate(): void {
+    if (mobileOpen) onClose();
+  }
+</script>
+
+{#if mobileOpen}
+  <button
+    class="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm lg:hidden"
+    aria-label="Cerrar menú"
+    on:click={onClose}
+  ></button>
+{/if}
+
+<aside
+  class="fixed inset-y-0 left-0 z-50 flex flex-col border-r border-white/5 bg-[#080d17]/95 backdrop-blur-xl transition-[width,transform] duration-300 ease-out lg:translate-x-0 {collapsed
+    ? 'w-[76px]'
+    : 'w-[264px]'} {mobileOpen ? 'translate-x-0' : '-translate-x-full'}"
+>
+  <div class="flex h-[68px] shrink-0 items-center gap-3 border-b border-white/5 px-4">
+    <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-sky-400/30 to-indigo-500/20 text-sky-300 ring-1 ring-sky-400/30">
+      <span class="text-lg font-black">◎</span>
+    </div>
+    {#if !collapsed}
+      <div class="min-w-0">
+        <p class="truncate text-sm font-semibold tracking-tight text-white">Agente Monitor</p>
+        <p class="text-[10px] uppercase tracking-[0.18em] text-slate-500">Network operations</p>
+      </div>
+    {/if}
+  </div>
+
+  <nav class="flex-1 space-y-1 overflow-y-auto px-3 py-4" aria-label="Secciones del dashboard">
+    {#each navigation as entry}
+      {#if isGroup(entry)}
+        <div>
+          <button
+            type="button"
+            class="group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm transition {entry.children.some((child) => active(child.href))
+              ? 'bg-sky-400/10 text-white'
+              : 'text-slate-400 hover:bg-white/5 hover:text-slate-100'}"
+            title={collapsed ? entry.label : ''}
+            on:click={() => (expanded[entry.id] = !expanded[entry.id])}
+          >
+            <span class="shrink-0 text-slate-500 group-hover:text-sky-300"><NavIcon name={entry.icon} /></span>
+            {#if !collapsed}
+              <span class="flex-1 whitespace-nowrap">{entry.label}</span>
+              <svg
+                class="h-3.5 w-3.5 shrink-0 transition-transform {expanded[entry.id] ? 'rotate-90' : ''}"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+              ><path d="M9 5l7 7-7 7" /></svg>
+            {/if}
+          </button>
+
+          {#if expanded[entry.id] && !collapsed}
+            <div class="ml-5 mt-1 space-y-1 border-l border-white/10 pl-3">
+              {#each entry.children as child}
+                {@const locked = !allowed(child.href)}
+                <a
+                  href={target(child.href)}
+                  on:click={navigate}
+                  title={locked ? 'Introduce la API key para acceder' : child.label}
+                  class="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] transition {active(child.href)
+                    ? 'bg-white/10 text-white'
+                    : locked
+                      ? 'text-slate-500 hover:bg-white/5 hover:text-slate-300'
+                      : 'text-slate-400 hover:bg-white/5 hover:text-slate-200'}"
+                >
+                  <span class="shrink-0"><NavIcon name={child.icon} size={15} /></span>
+                  <span class="truncate">{child.label}</span>
+                  {#if locked}<span class="ml-auto text-[10px] text-amber-400/80" aria-label="Requiere sesión">◇</span>{/if}
+                </a>
+              {/each}
+            </div>
+          {/if}
+        </div>
+      {:else}
+        {@const locked = !allowed(entry.href)}
+        <a
+          href={target(entry.href)}
+          on:click={navigate}
+          title={collapsed ? entry.label : locked ? 'Introduce la API key para acceder' : ''}
+          class="group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition {active(entry.href)
+            ? 'bg-gradient-to-r from-sky-400/15 to-transparent text-white shadow-[inset_2px_0_0_0_#38bdf8]'
+            : locked
+              ? 'text-slate-500 hover:bg-white/5 hover:text-slate-300'
+              : 'text-slate-400 hover:bg-white/5 hover:text-slate-100'}"
+        >
+          <span class="shrink-0 {active(entry.href) ? 'text-sky-300' : 'text-slate-500 group-hover:text-slate-300'}">
+            <NavIcon name={entry.icon} />
+          </span>
+          {#if !collapsed}
+            <span class="flex-1 whitespace-nowrap">{entry.label}</span>
+            {#if badge(entry)}
+              <span class="rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold tabular text-rose-300 ring-1 ring-rose-400/20">
+                {badge(entry)}
+              </span>
+            {/if}
+            {#if locked}<span class="text-[10px] text-amber-400/80" aria-label="Requiere sesión">◇</span>{/if}
+          {/if}
+        </a>
+      {/if}
+    {/each}
+  </nav>
+
+  <div class="space-y-2 border-t border-white/5 p-2">
+    {#if !$auth.session.authenticated && !collapsed}
+      <a
+        class="flex items-center justify-center gap-2 rounded-xl border border-sky-400/25 bg-sky-400/10 px-2 py-2 text-xs font-medium text-sky-200 transition hover:bg-sky-400/20"
+        href={`${base}/login?next=${encodeURIComponent(localPath($page.url.pathname))}`}
+      >
+        Conectar con API key
+      </a>
+    {/if}
+    <button
+      type="button"
+      class="flex w-full items-center justify-center gap-2 rounded-xl px-2 py-2 text-xs text-slate-500 transition hover:bg-white/5 hover:text-slate-200"
+      on:click={toggleCollapsed}
+      title={collapsed ? 'Expandir menú' : 'Colapsar menú'}
+    >
+      <svg class="h-4 w-4 transition-transform {collapsed ? 'rotate-180' : ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M11 19l-7-7 7-7m8 14l-7-7 7-7" />
+      </svg>
+      {#if !collapsed}<span>Colapsar</span>{/if}
+    </button>
+  </div>
+</aside>

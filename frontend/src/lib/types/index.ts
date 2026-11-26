@@ -1,0 +1,215 @@
+/** Modelo canónico del dashboard. El adapter de API traduce los endpoints legacy. */
+
+export type Role = 'admin' | 'operator' | 'viewer' | 'tv' | 'anonymous';
+export type Health = 'ok' | 'warning' | 'critical' | 'unknown';
+export type DataSource = 'real' | 'demo';
+export type DeviceKind = 'olt' | 'mikrotik' | 'host';
+export type ViewKey = 'home' | 'backbone' | 'olts' | 'tv/backbone' | 'tv/olts';
+export type WidgetType = 'metric' | 'chart' | 'table' | 'status' | 'gauge';
+
+export interface DeviceRef {
+  id: string;
+  kind: DeviceKind;
+  name: string;
+  ip?: string;
+  node?: string;
+  role?: string;
+  model?: string;
+  status: Health;
+  discoveredAt: string;
+  source: DataSource;
+}
+
+export interface MikrotikInfo extends DeviceRef {
+  kind: 'mikrotik';
+  cpuPct?: number;
+  memoryPct?: number;
+  tempC?: number;
+  uptime?: string;
+  latencyMs?: number;
+  lossPct?: number;
+  rxBps?: number;
+  txBps?: number;
+}
+
+export interface OltInfo extends DeviceRef {
+  kind: 'olt';
+  ponPorts?: number;
+  cpuPct?: number;
+  memoryPct?: number;
+  tempC?: number;
+  onusOnline?: number;
+  onusTotal?: number;
+  opticalWarnings?: number;
+}
+
+export interface LinkInfo {
+  id: string;
+  name: string;
+  from: string;
+  to: string;
+  status: Health;
+  latencyMs?: number;
+  lossPct?: number;
+  rxBps?: number;
+  txBps?: number;
+  updatedAt?: string;
+}
+
+export interface PingTarget {
+  id: string;
+  name: string;
+  ip: string;
+  type: string;
+  enabled: boolean;
+  status: Health;
+  latencyMs?: number;
+  lossPct?: number;
+}
+
+export interface OnuInfo {
+  id: string;
+  oltId: string;
+  oltName: string;
+  ponPort: string;
+  serial: string;
+  mac?: string;
+  customer?: string;
+  rxPowerDbm?: number;
+  txPowerDbm?: number;
+  distanceKm?: number;
+  status: 'online' | 'offline' | 'degraded';
+  lastSeen?: string;
+}
+
+export interface AlertInfo {
+  id: string;
+  severity: 'critical' | 'warning' | 'info';
+  source: string;
+  title: string;
+  detail?: string;
+  deviceId?: string;
+  timestamp: string;
+}
+
+export interface SeriesPoint {
+  time: number;
+  value: number;
+}
+
+export interface SeriesInfo {
+  id: string;
+  label: string;
+  unit: string;
+  points: SeriesPoint[];
+}
+
+export interface SummaryInfo {
+  health: Health;
+  generatedAt: string;
+  totalDevices: number;
+  onlineDevices: number;
+  offlineDevices: number;
+  totalOnus: number;
+  onlineOnus: number;
+  opticalAlerts: number;
+  avgLatencyMs?: number;
+  throughputBps?: number;
+  criticalAlerts: number;
+  warningAlerts: number;
+}
+
+export interface DashboardSnapshot {
+  source: DataSource;
+  fetchedAt: string;
+  summary: SummaryInfo;
+  devices: DeviceRef[];
+  mikrotiks: MikrotikInfo[];
+  olts: OltInfo[];
+  links: LinkInfo[];
+  ping: PingTarget[];
+  onus: OnuInfo[];
+  alerts: AlertInfo[];
+  series: SeriesInfo[];
+  /** Errores no fatales por endpoint; nunca se muestran trazas internas. */
+  warnings: string[];
+}
+
+export interface Thresholds {
+  opticalMinDbm: number;
+  opticalCriticalDbm: number;
+  latencyWarnMs: number;
+  latencyCriticalMs: number;
+  lossWarnPct: number;
+}
+
+export interface WidgetConfig {
+  id: string;
+  deviceId?: string;
+  key: string;
+  label: string;
+  type: WidgetType;
+  unit?: string;
+  color: string;
+  visible: boolean;
+  views: ViewKey[];
+  order: number;
+  enabled: boolean;
+  intervalSeconds?: number;
+  thresholds?: Partial<Thresholds>;
+  notifications?: { enabled: boolean; channel?: string };
+}
+
+export interface TvVisualConfig {
+  refreshSeconds: number;
+  theme: 'dark' | 'high-contrast';
+  showClock: boolean;
+  columns: number;
+  fontScale: number;
+  hideCursorMs: number;
+}
+
+export interface DashboardConfig {
+  version: number;
+  updatedAt: string;
+  refreshSeconds: number;
+  thresholds: Thresholds;
+  notifications: { enabled: boolean; channel?: string };
+  tv: TvVisualConfig;
+  widgets: WidgetConfig[];
+  devices: DeviceRef[];
+}
+
+export interface AccessEntry {
+  email: string;
+  name?: string;
+  role: Exclude<Role, 'tv' | 'anonymous'>;
+  enabled: boolean;
+  createdAt: string;
+  lastLogin?: string;
+}
+
+export interface TvTokenInfo {
+  id: string;
+  label: string;
+  tokenPrefix: string;
+  view: 'backbone' | 'olts' | 'all';
+  expiresAt?: string;
+  revoked: boolean;
+}
+
+export interface SessionInfo {
+  authenticated: boolean;
+  role: Role;
+  email?: string;
+  name?: string;
+  provider?: 'google' | 'auth0' | 'oidc' | 'demo' | 'apikey' | 'none';
+  token?: string;
+  expiresAt?: number;
+  source: 'oidc' | 'apikey' | 'demo' | 'anonymous' | 'local';
+}
+
+export interface ApiResult<T> {
+  data: T;
+  source: DataSource;
+}

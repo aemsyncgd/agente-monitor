@@ -1,0 +1,456 @@
+/**
+ * Traduce las respuestas actuales de FastAPI (y los datos demo) al modelo
+ * canónico del dashboard. Ningún adapter lanza excepciones: un cambio de
+ * esquema degrada a valores seguros en lugar de romper la pantalla.
+ */
+import { TRAFFIC_MAX_POINTS } from '$lib/config/traffic';
+import type {
+  AlertInfo,
+  DashboardConfig,
+  DeviceRef,
+  Health,
+  MikrotikInfo,
+  OnuInfo,
+  OltInfo,
+  PingTarget,
+  SeriesInfo,
+  SeriesPoint
+} from '$lib/types';
+
+type Row = Record<string, unknown>;
+
+const row = (value: unknown): Row =>
+  value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Row) : {};
+
+export function pick(source: Row, keys: string[], fallback?: unknown): unknown {
+  for (const key of keys) {
+    if (source[key] !== undefined && source[key] !== null) return source[key];
+  }
+  return fallback;
+}
+
+export const text = (value: unknown, fallback = ''): string => {
+  if (typeof value === 'string') return value.slice(0, 300);
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  return fallback;
+};
+
+export const number = (value: unknown, fallback = 0): number => {
+  const parsed = typeof value === 'string' ? Number(value) : value;
+  return typeof parsed === 'number' && Number.isFinite(parsed) ? parsed : fallback;
+};
+
+export function toHealth(value: unknown): Health {
+  if (typeof value === 'number') {
+    if (value === 1) return 'ok';
+    if (value === 0) return 'critical';
+    return 'unknown';
+  }
+  if (typeof value === 'boolean') return value ? 'ok' : 'critical';
+  const raw = text(value).toLowerCase();
+  if (['ok', 'up', 'online', 'healthy', 'upnable', '1', '3', 'activo'].includes(raw)) return 'ok';
+  if (['down', 'offline', 'critical', 'error', '0', '2'].includes(raw)) return 'critical';
+  if (['warn', 'warning', 'degraded', 'degradado'].includes(raw)) return 'warning';
+  return 'unknown';
+}
+
+export function toIso(value: unknown, fallback = new Date().toISOString()): string {
+  if (typeof value === 'number') {
+    const ms = value < 1e12 ? value * 1000 : value;
+    return new Date(ms).toISOString();
+  }
+  if (typeof value === 'string') {
+    const parsed = new Date(value);
+    if (!Number.isNaN(parsed.getTime())) return parsed.toISOString();
+  }
+  return fallback;
+}
+
+export function toEpochSeconds(value: unknown, fallback = Date.now() / 1000): number {
+  if (typeof value === 'number') return value < 1e12 ? value : value / 1000;
+  if (typeof value === 'string') {
+    const parsed = new Date(value).getTime();
+    if (!Number.isNaN(parsed)) return parsed / 1000;
+  }
+  return fallback;
+}
+
+export const slug = (value: string): string => value.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+
+function rowsOf(payload: unknown): Row[] {
+  if (Array.isArray(payload)) return payload.map(row);
+  const bag = row(payload);
+  const candidates = bag.data ?? bag.targets ?? bag.rows ?? bag.items;
+  if (Array.isArray(candidates)) return candidates.map(row);
+  return [];
+}
+
+function isCanonical(value: unknown, kind?: string): boolean {
+  const item = row(value);
+  if (typeof item.id !== 'string' || typeof item.name !== 'string') return false;
+  if (kind) return item.kind === kind;
+  return ['olt', 'mikrotik', 'host'].includes(text(item.kind));
+}
+
+// ── Inventario ────────────────────────────────────────────────────────────────
+
+export interface Inventory {
+  devices: DeviceRef[];
+  mikrotiks: MikrotikInfo[];
+  olts: OltInfo[];
+}
+
+export function adaptInventory(payload: unknown): Inventory {
+  const bag = row(payload);
+  const rawMikrotiks = Array.isArray(bag.mikrotiks) ? bag.mikrotiks.map(row) : [];
+  const rawOlts = Array.isArray(bag.olts) ? bag.olts.map(row) : [];
+  const rawDevices = Array.isArray(payload) ? (payload as unknown[]).map(row) : [];
+
+  const mikrotiks: MikrotikInfo[] = (rawMikrotiks.length ? rawMikrotiks : rawDevices.filter((d) => text(d.kind) === 'mikrotik')).map(
+    (item, index) => {
+      if (isCanonical(item, 'mikrotik')) return item as unknown as MikrotikInfo;
+      const ip = text(pick(item, ['ip', 'device_ip', 'address']));
+      const name = text(pick(item, ['hostname', 'name', 'device_name'], `MK-${ip || index + 1}`));
+      return {
+        id: `mk:${slug(ip || name)}`,
+        kind: 'mikrotik',
+        name,
+        ip,
+        node: text(pick(item, ['node', 'nodo'])),
+        role: text(pick(item, ['role', 'rol'], 'sin-rol')),
+        model: text(pick(item, ['modelo', 'model'])),
+        status: toHealth(pick(item, ['status', 'state'])),
+        discoveredAt: toIso(pick(item, ['discovered_at'])),
+        source: 'real'
+      };
+    }
+  );
+
+  const olts: OltInfo[] = (rawOlts.length ? rawOlts : rawDevices.filter((d) => text(d.kind) === 'olt')).map((item, index) => {
+    if (isCanonical(item, 'olt')) return item as unknown as OltInfo;
+    const ip = text(pick(item, ['ip', 'device_ip', 'address']));
+    const name = text(pick(item, ['hostname', 'name', 'device_name', 'olt_name'], `OLT-${ip || index + 1}`));
+    return {
+      id: `olt:${slug(ip || name)}`,
+      kind: 'olt',
+      name,
+      ip,
+      node: text(pick(item, ['node', 'nodo'])),
+      model: text(pick(item, ['modelo', 'model'], 'VSOL')),
+      ponPorts: number(pick(item, ['pon_count', 'pon_ports']), 8),
+      status: toHealth(pick(item, ['status', 'state'])),
+      discoveredAt: toIso(pick(item, ['discovered_at'])),
+      source: 'real'
+    };
+  });
+
+  return {
+    devices: [...mikrotiks, ...olts],
+    mikrotiks,
+    olts
+  };
+}
+
+// ── Ping / ICMP ───────────────────────────────────────────────────────────────
+
+export function adaptPing(payload: unknown): PingTarget[] {
+  const items = rowsOf(payload);
+  return items.map((item, index) => {
+    if (typeof item.id === 'string' && typeof item.name === 'string') return item as unknown as PingTarget;
+    const ip = text(pick(item, ['ip', 'address', 'host']));
+    const name = text(pick(item, ['name', 'hostname'], ip || `target-${index + 1}`));
+    return {
+      id: `ping:${slug(ip || name)}`,
+      name,
+      ip,
+      type: text(pick(item, ['type', 'target_type'], 'host')),
+      enabled: pick(item, ['enabled']) !== false,
+      status: toHealth(pick(item, ['status'])),
+      latencyMs: number(pick(item, ['latency', 'latency_ms', 'latency_ms_avg']), 0),
+      lossPct: number(pick(item, ['loss', 'loss_pct', 'packet_loss_pct']), 0)
+    };
+  });
+}
+
+// ── Métricas de equipos ───────────────────────────────────────────────────────
+
+export function adaptMikrotikMetrics(payload: unknown, base: MikrotikInfo[]): MikrotikInfo[] {
+  const items = rowsOf(payload);
+  if (!items.length) return base;
+  return items.map((item, index) => {
+    if (isCanonical(item, 'mikrotik')) return item as unknown as MikrotikInfo;
+    const name = text(pick(item, ['device_name', 'name', 'hostname']));
+    const found = base.find((device) => device.name === name || device.ip === text(pick(item, ['ip'])));
+    const fallback: MikrotikInfo = found ?? {
+      id: `mk:${slug(name || String(index))}`,
+      kind: 'mikrotik',
+      name: name || `MK-${index + 1}`,
+      status: 'unknown',
+      discoveredAt: new Date().toISOString(),
+      source: 'real'
+    };
+    return {
+      ...fallback,
+      cpuPct: number(pick(item, ['cpu_pct', 'cpu', 'cpu_usage', 'cpu_usage_pct']), fallback.cpuPct ?? 0),
+      memoryPct: number(pick(item, ['memory_pct', 'mem_pct', 'memory', 'mem_usage']), fallback.memoryPct ?? 0),
+      tempC: number(pick(item, ['temperature', 'temp_c', 'temp']), fallback.tempC ?? 0),
+      uptime: text(pick(item, ['uptime', 'uptime_string']), fallback.uptime ?? ''),
+      rxBps: number(pick(item, ['rx_bps', 'rx']), fallback.rxBps ?? 0),
+      txBps: number(pick(item, ['tx_bps', 'tx']), fallback.txBps ?? 0)
+    };
+  });
+}
+
+export function adaptOltMetrics(payload: unknown, base: OltInfo[]): OltInfo[] {
+  const items = rowsOf(payload);
+  if (!items.length) return base;
+  return items.map((item, index) => {
+    if (isCanonical(item, 'olt')) return item as unknown as OltInfo;
+    const name = text(pick(item, ['olt_name', 'device_name', 'name', 'hostname']));
+    const found = base.find((device) => device.name === name || device.ip === text(pick(item, ['ip'])));
+    const fallback: OltInfo = found ?? {
+      id: `olt:${slug(name || String(index))}`,
+      kind: 'olt',
+      name: name || `OLT-${index + 1}`,
+      status: 'unknown',
+      discoveredAt: new Date().toISOString(),
+      source: 'real'
+    };
+    return {
+      ...fallback,
+      cpuPct: number(pick(item, ['cpu_pct', 'cpu', 'cpu_usage']), fallback.cpuPct ?? 0),
+      memoryPct: number(pick(item, ['memory_pct', 'mem_pct', 'memory']), fallback.memoryPct ?? 0),
+      tempC: number(pick(item, ['temperature', 'temp_c', 'temp']), fallback.tempC ?? 0),
+      onusOnline: number(pick(item, ['onus_online', 'online_onus', 'onu_online']), fallback.onusOnline ?? 0),
+      onusTotal: number(pick(item, ['onus_total', 'total_onus', 'onu_count']), fallback.onusTotal ?? 0)
+    };
+  });
+}
+
+export function adaptOptical(payload: unknown, base: OnuInfo[]): OnuInfo[] {
+  const items = rowsOf(payload);
+  return items.map((item, index) => {
+    if (typeof item.id === 'string' && typeof item.serial === 'string' && typeof item.oltName === 'string') {
+      return item as unknown as OnuInfo;
+    }
+    const serial = text(pick(item, ['onu_serial', 'serial', 'serial_number'], `ONU-${index + 1}`));
+    const oltName = text(pick(item, ['olt_name', 'device_name', 'olt']));
+    const found = base.find((onu) => onu.serial === serial);
+    const statusValue = pick(item, ['status', 'onu_status']);
+    const status: OnuInfo['status'] =
+      statusValue === 3 || text(statusValue) === 'online'
+        ? 'online'
+        : statusValue === 2 || text(statusValue) === 'degraded'
+          ? 'degraded'
+          : statusValue === undefined
+            ? (found?.status ?? 'online')
+            : 'offline';
+    return {
+      id: found?.id ?? `onu:${slug(oltName)}:${slug(serial)}`,
+      oltId: found?.oltId ?? `olt:${slug(oltName)}`,
+      oltName: oltName || found?.oltName || 'OLT',
+      ponPort: text(pick(item, ['pon_port', 'port']), found?.ponPort ?? '-'),
+      serial,
+      mac: text(pick(item, ['mac', 'mac_address']), found?.mac ?? ''),
+      customer: found?.customer,
+      rxPowerDbm: number(pick(item, ['rx_power', 'rx_power_dbm', 'rx']), found?.rxPowerDbm ?? 0),
+      txPowerDbm: number(pick(item, ['tx_power', 'tx_power_dbm', 'tx']), found?.txPowerDbm ?? 0),
+      distanceKm: number(pick(item, ['distance', 'distance_km']), found?.distanceKm ?? 0),
+      status,
+      lastSeen: toIso(pick(item, ['time', 'last_seen']), found?.lastSeen ?? new Date().toISOString())
+    };
+  });
+}
+
+// ── Alertas / anomalías ───────────────────────────────────────────────────────
+
+export function adaptAnomalies(payload: unknown): AlertInfo[] {
+  const items = rowsOf(payload).slice(0, 60);
+  return items.map((item, index) => {
+    if (typeof item.id === 'string' && typeof item.title === 'string') return item as unknown as AlertInfo;
+    const type = text(pick(item, ['anomaly_type', 'type', 'severity']), 'warning');
+    const rx = number(pick(item, ['rx_power', 'rx_power_dbm', 'value']), 0);
+    const severity: AlertInfo['severity'] = type === 'critical' || (rx !== 0 && rx < -28.5) ? 'critical' : type === 'info' ? 'info' : 'warning';
+    const olt = text(pick(item, ['olt_name', 'device_name']), 'OLT');
+    const serial = text(pick(item, ['onu_serial', 'serial']));
+    const description = text(pick(item, ['description', 'detail', 'message']));
+    return {
+      id: `anomaly:${slug(olt)}:${serial || index}:${text(pick(item, ['time']))}`,
+      severity,
+      source: olt,
+      title: description || `Anomalía óptica en ${olt}${serial ? ` · ${serial}` : ''}`,
+      detail: serial ? `Rx ${rx.toFixed(1)} dBm · PON ${text(pick(item, ['pon_port']), '-')}` : undefined,
+      deviceId: `olt:${slug(olt)}`,
+      timestamp: toIso(pick(item, ['time', 'timestamp']))
+    };
+  });
+}
+
+// ── Series temporales ─────────────────────────────────────────────────────────
+
+export function adaptSeriesHistory(payload: unknown, fallback: SeriesInfo[]): SeriesInfo[] {
+  const items = rowsOf(payload);
+  if (!items.length) return fallback;
+  if (Array.isArray(items[0].points)) return items as unknown as SeriesInfo[];
+
+  const grouped = new Map<string, SeriesPoint[]>();
+  for (const item of items.slice(0, 2000)) {
+    const iface = text(pick(item, ['interface', 'interface_name', 'ifname', 'name']), 'tráfico');
+    const metricField = pick(item, ['rx_bps', 'latency_ms', 'value', 'rx_power']);
+    if (metricField === undefined) continue;
+    const points = grouped.get(iface) ?? [];
+    points.push({ time: toEpochSeconds(pick(item, ['time', 'timestamp'])), value: number(metricField) });
+    grouped.set(iface, points);
+  }
+  return Array.from(grouped.entries())
+    .map(([label, points]) => ({
+      id: `series:${slug(label)}`,
+      label,
+      unit: label.toLowerCase().includes('latency') ? 'ms' : 'bps',
+      points: points.sort((a, b) => a.time - b.time).slice(-180)
+    }))
+    .slice(0, 8);
+}
+
+/**
+ * Agrega las historias reales de `/api/v1/traffic/history` de varias interfaces.
+ * Alinea por timestamp y produce tráfico total, Rx y Tx en bps.
+ */
+export function trafficSeriesFromHistories(
+  groups: Array<{ label: string; rows: unknown[] }>
+): SeriesInfo[] {
+  const total = new Map<number, number>();
+  const rx = new Map<number, number>();
+  const tx = new Map<number, number>();
+  const add = (target: Map<number, number>, time: number, value: number): void => {
+    if (!Number.isFinite(time) || !Number.isFinite(value)) return;
+    target.set(time, (target.get(time) ?? 0) + value);
+  };
+
+  for (const group of groups) {
+    for (const raw of group.rows) {
+      const item = row(raw);
+      const time = toEpochSeconds(pick(item, ['time', '_time']), Number.NaN);
+      add(rx, time, number(pick(item, ['rx_bps']), 0));
+      add(tx, time, number(pick(item, ['tx_bps']), 0));
+      add(total, time, number(pick(item, ['rx_bps']), 0) + number(pick(item, ['tx_bps']), 0));
+    }
+  }
+
+  const points = (map: Map<number, number>): SeriesPoint[] =>
+    Array.from(map.entries())
+      .sort(([a], [b]) => a - b)
+      .slice(-TRAFFIC_MAX_POINTS)
+      .map(([time, value]) => ({ time, value }));
+
+  const definitions: Array<{ id: string; label: string; map: Map<number, number> }> = [
+    { id: 'traffic', label: 'Tráfico total (Rx+Tx)', map: total },
+    { id: 'traffic-rx', label: 'Tráfico entrante (Rx)', map: rx },
+    { id: 'traffic-tx', label: 'Tráfico saliente (Tx)', map: tx }
+  ];
+  return definitions
+    .map(({ id, label, map }) => ({ id, label, unit: 'bps', points: points(map) }))
+    .filter((series) => series.points.length > 1);
+}
+
+// ── Configuración dinámica ────────────────────────────────────────────────────
+
+const clamp = (value: number, min: number, max: number, fallback: number): number =>
+  Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
+
+export function mergeConfig<T extends DashboardConfig>(base: T, incoming: unknown): T {
+  const patch = row(incoming);
+  const baseTv = base.tv;
+  const patchTv = row(patch.tv);
+  const thresholds = row(patch.thresholds);
+  const notifications = row(patch.notifications);
+  return {
+    ...base,
+    version: number(patch.version, base.version),
+    updatedAt: text(patch.updatedAt, base.updatedAt),
+    refreshSeconds: clamp(number(patch.refreshSeconds, base.refreshSeconds), 2, 3600, 10),
+    thresholds: {
+      opticalMinDbm: number(thresholds.opticalMinDbm, base.thresholds.opticalMinDbm),
+      opticalCriticalDbm: number(thresholds.opticalCriticalDbm, base.thresholds.opticalCriticalDbm),
+      latencyWarnMs: number(thresholds.latencyWarnMs, base.thresholds.latencyWarnMs),
+      latencyCriticalMs: number(thresholds.latencyCriticalMs, base.thresholds.latencyCriticalMs),
+      lossWarnPct: number(thresholds.lossWarnPct, base.thresholds.lossWarnPct)
+    },
+    notifications: {
+      enabled: notifications.enabled === undefined ? base.notifications.enabled : Boolean(notifications.enabled),
+      channel: text(notifications.channel, base.notifications.channel ?? '')
+    },
+    tv: {
+      refreshSeconds: clamp(number(patchTv.refreshSeconds, baseTv.refreshSeconds), 2, 3600, 10),
+      theme: patchTv.theme === 'dark' || patchTv.theme === 'high-contrast' ? patchTv.theme : baseTv.theme,
+      showClock: patchTv.showClock === undefined ? baseTv.showClock : Boolean(patchTv.showClock),
+      columns: clamp(number(patchTv.columns, baseTv.columns), 1, 4, 2),
+      fontScale: clamp(number(patchTv.fontScale, baseTv.fontScale), 0.8, 1.6, 1),
+      hideCursorMs: clamp(number(patchTv.hideCursorMs, baseTv.hideCursorMs), 1000, 120_000, 8000)
+    },
+    widgets: Array.isArray(patch.widgets) ? (patch.widgets as T['widgets']) : base.widgets,
+    devices: Array.isArray(patch.devices) ? (patch.devices as T['devices']) : base.devices
+  };
+}
+
+/** Adaptación del endpoint legacy /api/tv/config al modelo dinámico. */
+export function adaptLegacyTvConfig(payload: unknown, base: DashboardConfig): DashboardConfig {
+  const legacy = row(payload);
+  const seconds = number(legacy.refresh_seconds, base.tv.refreshSeconds);
+  const selected = Array.isArray(legacy.selected_interfaces)
+    ? (legacy.selected_interfaces as unknown[]).map((value) => text(value)).filter(Boolean)
+    : [];
+  const interfacesWidgets: DashboardConfig['widgets'] = selected.slice(0, 12).map((name, index) => ({
+    id: `w-iface:${slug(name)}`,
+    key: `interface:${name}`,
+    label: name,
+    type: 'chart',
+    unit: 'bps',
+    color: '#60a5fa',
+    visible: true,
+    views: ['backbone', 'tv/backbone'],
+    order: 100 + index,
+    enabled: true,
+    deviceId: text(legacy.wan1_interface) ? `mk:${slug(text(legacy.wan1_interface))}` : undefined
+  }));
+  return {
+    ...base,
+    updatedAt: new Date().toISOString(),
+    tv: { ...base.tv, refreshSeconds: clamp(seconds, 2, 3600, 10) },
+    widgets: interfacesWidgets.length ? [...base.widgets, ...interfacesWidgets] : base.widgets
+  };
+}
+
+/** Anexa equipos descubiertos con valores por defecto seguros (sin editar código). */
+export function appendDiscoveredDevices(config: DashboardConfig, discovered: DeviceRef[]): DashboardConfig {
+  const known = new Set(config.devices.map((device) => device.id));
+  const additions = discovered.filter((device) => device.id && !known.has(device.id));
+  if (!additions.length) return config;
+
+  const newDevices = [...config.devices, ...additions].map((device) => ({
+    ...device,
+    source: config.devices.find((d) => d.id === device.id)?.source ?? device.source
+  }));
+  const newWidgets = additions
+    .filter((device) => device.kind !== 'host')
+    .map<DashboardConfig['widgets'][number]>((device) => ({
+      id: `auto:${device.id}`,
+      key: `device:${device.id}`,
+      label: device.name,
+      type: 'status',
+      unit: device.kind === 'olt' ? 'OLT' : 'router',
+      color: device.kind === 'olt' ? '#34d399' : '#60a5fa',
+      visible: true,
+      views: device.kind === 'olt' ? ['olts', 'tv/olts'] : ['backbone', 'tv/backbone'],
+      order: 200 + config.widgets.length,
+      enabled: true,
+      deviceId: device.id
+    }));
+
+  return {
+    ...config,
+    devices: newDevices,
+    widgets: [...config.widgets, ...newWidgets],
+    updatedAt: new Date().toISOString()
+  };
+}
