@@ -7,10 +7,10 @@
 <svelte:head><title>Accesos · Agente Monitor</title></svelte:head>
 
 <div class="space-y-4">
-  <Card title="Control de acceso" subtitle="Ruta restringida al rol admin (guard en cliente + validación obligatoria en FastAPI)">
+  <Card title="Control de acceso" subtitle="Pantalla provisional durante el rediseño de autenticación">
     <p class="text-sm leading-relaxed text-surface-400">
-      La lista de usuarios permitidos y los tokens de sala deben verificarse en el backend en cada petición. Esta pantalla solo administra su
-      configuración; nunca sustituye la validación de JWT ni el CORS restrictivo.
+      Hasta que se active el nuevo sistema de autenticación, estas listas se guardan solo en este navegador;
+      no otorgan accesos reales. Las pantallas TV funcionan sin token mientras tanto.
     </p>
   </Card>
 

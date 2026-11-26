@@ -421,6 +421,27 @@ export function adaptLegacyTvConfig(payload: unknown, base: DashboardConfig): Da
   };
 }
 
+/** Inverso de adaptLegacyTvConfig: guarda la config de la SPA en /api/tv/config. */
+export function toLegacyTvConfig(config: DashboardConfig): {
+  wan1_interface: string;
+  wan2_interface: string;
+  wan2_sfp_physical: string;
+  selected_interfaces: string[];
+  refresh_seconds: number;
+} {
+  const wanWidget = config.widgets.find((widget) => widget.deviceId?.startsWith('mk:'));
+  return {
+    wan1_interface: text(wanWidget?.label) || '1sfp-sfpplus3-WAN_3-UPSTREAM',
+    wan2_interface: 'vlan251_UPSTREAM',
+    wan2_sfp_physical: '1sfp-sfpplus1-WAN_1-UPSTREAM',
+    selected_interfaces: config.widgets
+      .filter((widget) => widget.key.startsWith('interface:'))
+      .map((widget) => widget.key.slice('interface:'.length))
+      .filter(Boolean),
+    refresh_seconds: clamp(config.tv.refreshSeconds, 2, 3600, 10)
+  };
+}
+
 /** Anexa equipos descubiertos con valores por defecto seguros (sin editar código). */
 export function appendDiscoveredDevices(config: DashboardConfig, discovered: DeviceRef[]): DashboardConfig {
   const known = new Set(config.devices.map((device) => device.id));

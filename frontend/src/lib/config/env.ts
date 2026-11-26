@@ -23,7 +23,7 @@ export const envConfig = {
   // Nunca se siembra datos simulados salvo que se active explícitamente.
   demoMode: boolEnv('PUBLIC_DEMO_MODE', false),
   // Vacío = mismo origen (el dev server y Nginx proxyan /api al backend).
-  apiBaseUrl: String(import.meta.env?.PUBLIC_API_BASE_URL ?? 'http://localhost:8000').replace(/\/$/, ''),
+  apiBaseUrl: String(import.meta.env?.PUBLIC_API_BASE_URL ?? '').replace(/\/$/, ''),
   demoTimeoutMs: numEnv('PUBLIC_DEMO_TIMEOUT_MS', 1500),
   refreshSeconds: numEnv('PUBLIC_REFRESH_SECONDS', 10),
   tvRefreshSeconds: numEnv('PUBLIC_TV_REFRESH_SECONDS', 10),

@@ -13,6 +13,7 @@ import {
   adaptSeriesHistory,
   appendDiscoveredDevices,
   mergeConfig,
+  toLegacyTvConfig,
   slug,
   trafficSeriesFromHistories,
   type Inventory
@@ -229,20 +230,19 @@ export async function fetchSnapshot(signal?: AbortSignal): Promise<ApiResult<Das
 
 export async function fetchConfig(signal?: AbortSignal): Promise<ApiResult<DashboardConfig>> {
   const base = cachedConfig();
-  const tryBackend = !isBackendDegraded();
 
-  if (tryBackend) {
-    try {
-      const raw = await apiFetch<unknown>('/api/dashboard/config', { signal, timeoutMs: envConfig.demoTimeoutMs });
-      const merged = mergeConfig(base, raw);
-      localWrite(CONFIG_KEY, merged);
-      return { data: merged, source: 'real' };
-    } catch {
-      // El contrato nuevo aún no existe: se intenta el endpoint legacy.
-    }
+  if (!isBackendDegraded()) {
     try {
       const legacy = await apiFetch<unknown>('/api/tv/config', { signal, timeoutMs: envConfig.demoTimeoutMs });
       const merged = adaptLegacyTvConfig(legacy, base);
+      localWrite(CONFIG_KEY, merged);
+      return { data: merged, source: 'real' };
+    } catch {
+      // El contrato nuevo puede existir en otros despliegues: se intenta como respaldo.
+    }
+    try {
+      const raw = await apiFetch<unknown>('/api/dashboard/config', { signal, timeoutMs: envConfig.demoTimeoutMs });
+      const merged = mergeConfig(base, raw);
       localWrite(CONFIG_KEY, merged);
       return { data: merged, source: 'real' };
     } catch {
@@ -258,6 +258,12 @@ export async function saveConfig(config: DashboardConfig): Promise<DataSource> {
   localWrite(CONFIG_KEY, config);
   if (envConfig.demoMode && isBackendDegraded()) return 'demo';
   try {
+    await apiFetch('/api/tv/config', { method: 'PUT', body: toLegacyTvConfig(config) });
+    return 'real';
+  } catch {
+    // Respaldo: despliegues que ya exponen el contrato nuevo.
+  }
+  try {
     await apiFetch('/api/dashboard/config', { method: 'PUT', body: config });
     return 'real';
   } catch (error) {
@@ -266,12 +272,14 @@ export async function saveConfig(config: DashboardConfig): Promise<DataSource> {
   }
 }
 
-export async function fetchAccessList(signal?: AbortSignal): Promise<ApiResult<AccessEntry[]>> {
-  return apiWithDemo('/api/admin/access', () => localRead<AccessEntry[]>(ACCESS_KEY, demo.demoAccess()), { signal });
+// Hasta que exista el nuevo sistema de autenticación, accesos y tokens de sala
+// se guardan solo en este navegador: no otorgan permisos reales en el backend.
+export async function fetchAccessList(_signal?: AbortSignal): Promise<ApiResult<AccessEntry[]>> {
+  return { data: localRead<AccessEntry[]>(ACCESS_KEY, demo.demoAccess()), source: 'demo' };
 }
 
-export async function fetchTvTokens(signal?: AbortSignal): Promise<ApiResult<TvTokenInfo[]>> {
-  return apiWithDemo('/api/admin/tv-tokens', () => localRead<TvTokenInfo[]>(TOKENS_KEY, demo.demoTvTokens()), { signal });
+export async function fetchTvTokens(_signal?: AbortSignal): Promise<ApiResult<TvTokenInfo[]>> {
+  return { data: localRead<TvTokenInfo[]>(TOKENS_KEY, demo.demoTvTokens()), source: 'demo' };
 }
 
 export async function putAccessEntry(entry: AccessEntry, remove = false): Promise<DataSource> {
@@ -279,32 +287,12 @@ export async function putAccessEntry(entry: AccessEntry, remove = false): Promis
   const next = remove
     ? current.filter((item) => item.email !== entry.email)
     : [...current.filter((item) => item.email !== entry.email), entry];
-  if (envConfig.demoMode) localWrite(ACCESS_KEY, next);
-  if (envConfig.demoMode && isBackendDegraded()) return 'demo';
-  try {
-    await apiFetch(remove ? `/api/admin/access/${encodeURIComponent(entry.email)}` : '/api/admin/access', {
-      method: remove ? 'DELETE' : 'PUT',
-      body: remove ? undefined : entry
-    });
-    return 'real';
-  } catch (error) {
-    if (!envConfig.demoMode) throw error;
-    return 'demo';
-  }
+  localWrite(ACCESS_KEY, next);
+  return 'demo';
 }
 
-/** En producción el backend genera el secreto; el front solo recibe el prefijo. */
+/** Genera un prefijo local; el secreto real llegará con el nuevo sistema de autenticación. */
 export async function generateTvToken(label: string, view: 'backbone' | 'olts' | 'all'): Promise<TvTokenInfo> {
-  if (!envConfig.demoMode || !isBackendDegraded()) {
-    try {
-      return await apiFetch<TvTokenInfo>('/api/admin/tv-tokens', {
-        method: 'POST',
-        body: { label, view }
-      });
-    } catch (error) {
-      if (!envConfig.demoMode) throw error;
-    }
-  }
   const token: TvTokenInfo = {
     id: `tvtok-${Date.now()}`,
     label,
@@ -321,18 +309,8 @@ export async function putTvToken(token: TvTokenInfo, remove = false): Promise<Da
   const next = remove
     ? current.map((item) => (item.id === token.id ? { ...item, revoked: true } : item))
     : [...current.filter((item) => item.id !== token.id), token];
-  if (envConfig.demoMode) localWrite(TOKENS_KEY, next);
-  if (envConfig.demoMode && isBackendDegraded()) return 'demo';
-  try {
-    await apiFetch(remove ? `/api/admin/tv-tokens/${encodeURIComponent(token.id)}/revoke` : '/api/admin/tv-tokens', {
-      method: remove ? 'POST' : 'PUT',
-      body: remove ? undefined : token
-    });
-    return 'real';
-  } catch (error) {
-    if (!envConfig.demoMode) throw error;
-    return 'demo';
-  }
+  localWrite(TOKENS_KEY, next);
+  return 'demo';
 }
 
 export function deviceIdFor(name: string, kind: 'olt' | 'mikrotik'): string {
