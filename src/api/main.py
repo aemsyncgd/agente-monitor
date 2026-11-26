@@ -42,12 +42,7 @@ init_config_manager(config_path, nodes_path)
 from .auth import (
     AuthMiddleware,
     get_cors_origins,
-    API_KEY_ADMIN,
-    API_KEY_VIEWER,
     ALLOWED_ORIGINS,
-    TV_NOAUTH_IPS,
-    TV_NOAUTH_NETWORKS,
-    TV_NOAUTH_ROLE,
 )
 
 # ── Rate Limiting ────────────────────────────────────────────────────────────
@@ -218,6 +213,15 @@ async def health():
     }
 
 
+@app.get("/api/auth/me")
+async def auth_me(request: Request):
+    """Estado de sesión para compatibilidad: sin autenticación por key, todas las sesiones resuelven rol admin."""
+    return {
+        "authenticated": True,
+        "role": getattr(request.state, "role", "none"),
+    }
+
+
 # ── Import & register routes ─────────────────────────────────────────────────
 from .routes import metrics, anomalies, health as health_route, nodes, devices, agent, ping, reporte, agent_llm, tv, agent_ops, traffic, clientes, incidents
 from .routes import syslog as syslog_routes
@@ -241,27 +245,18 @@ app.include_router(incidents.router, prefix="/api/v1/incidents", tags=["incident
 # ── Startup log ──────────────────────────────────────────────────────────────
 @app.on_event("startup")
 async def _log_security_status():
-    auth_status = "ENABLED" if API_KEY_ADMIN else "DISABLED (no API_KEY set)"
-    viewer_status = "configured" if API_KEY_VIEWER else "not configured"
     rate_status = "ENABLED" if SLOWAPI_AVAILABLE else "DISABLED (slowapi not installed)"
     cors_status = f"origins={ALLOWED_ORIGINS}" if ALLOWED_ORIGINS else "disabled (same-origin only)"
-    if TV_NOAUTH_NETWORKS:
-        trusted_status = f"{TV_NOAUTH_IPS} (TV /backbone,/olts, rol: {TV_NOAUTH_ROLE})"
-    else:
-        trusted_status = "none"
 
     logger.info("=== Security Status ===")
-    logger.info(f"  Authentication: {auth_status}")
-    logger.info(f"  Viewer key: {viewer_status}")
-    logger.info(f"  TV no-auth IPs: {trusted_status}")
+    logger.info("  Authentication: DISABLED (sin API key, fase de transición)")
     logger.info(f"  Rate limiting: {rate_status}")
     logger.info(f"  CORS: {cors_status}")
-    logger.info(f"  Security headers: ENABLED")
-    if not API_KEY_ADMIN:
-        logger.warning(
-            "  ⚠ No API_KEY configured — all endpoints are OPEN. "
-            "Set API_KEY env var to enable authentication."
-        )
+    logger.info("  Security headers: ENABLED")
+    logger.warning(
+        "  ⚠ La API está abierta para lectura y escritura. "
+        "Se activará la autenticación nueva cuando esté disponible."
+    )
     logger.info("======================")
 
     try:
