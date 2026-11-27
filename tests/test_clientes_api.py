@@ -475,6 +475,21 @@ def _app_con_batch(monkeypatch):
     return app
 
 
+def _app_con_viewer():
+    """Simula el rol viewer sin API key: el middleware ya no distingue claves."""
+    from starlette.middleware.base import BaseHTTPMiddleware
+
+    class ViewerRoleMiddleware(BaseHTTPMiddleware):
+        async def dispatch(self, request, call_next):
+            request.state.role = "viewer"
+            return await call_next(request)
+
+    app = FastAPI()
+    app.include_router(router)
+    app.add_middleware(ViewerRoleMiddleware)
+    return app
+
+
 def test_vital_batch_devuelve_multiples(monkeypatch):
     app = _app_con_batch(monkeypatch)
     with TestClient(app) as c:
@@ -575,20 +590,12 @@ def test_vital_batch_requiere_queries(monkeypatch):
 
 
 def test_vital_batch_enmascara_viewer(monkeypatch):
-    import src.api.auth as auth_mod
-    from src.api.auth import AuthMiddleware
     monkeypatch.setattr(clientes_route, "_get_client_search",
                         lambda: _FakeBatchSearch())
-    monkeypatch.setattr(auth_mod, "API_KEY_VIEWER", "key-viewer")
-    monkeypatch.setattr(auth_mod, "API_KEY_OPERATOR", "")
-    monkeypatch.setattr(auth_mod, "API_KEY_ADMIN", "")
-    app = FastAPI()
-    app.include_router(router)
-    app.add_middleware(AuthMiddleware)
+    app = _app_con_viewer()
     with TestClient(app) as c:
         resp = c.post("/api/clientes/vital/batch",
-                      json={"queries": ["GPON00F58B52", "NOEXISTE1"]},
-                      headers={"X-API-Key": "key-viewer"})
+                      json={"queries": ["GPON00F58B52", "NOEXISTE1"]})
         assert resp.status_code == 200
         ficha = resp.json()["results"][0]["ficha"]
         assert ficha["usuario_pppoe"] == "MA***GG"
@@ -614,20 +621,12 @@ def test_grupo_analizar(monkeypatch):
 
 
 def test_grupo_analizar_enmascara_viewer(monkeypatch):
-    import src.api.auth as auth_mod
-    from src.api.auth import AuthMiddleware
     monkeypatch.setattr(clientes_route, "_get_client_search",
                         lambda: _FakeClientSearch())
-    monkeypatch.setattr(auth_mod, "API_KEY_VIEWER", "key-viewer")
-    monkeypatch.setattr(auth_mod, "API_KEY_OPERATOR", "")
-    monkeypatch.setattr(auth_mod, "API_KEY_ADMIN", "")
-    app = FastAPI()
-    app.include_router(router)
-    app.add_middleware(AuthMiddleware)
+    app = _app_con_viewer()
     with TestClient(app) as c:
         resp = c.post("/api/clientes/grupo/analizar",
-                      json={"serials": ["GPON00A1"]},
-                      headers={"X-API-Key": "key-viewer"})
+                      json={"serials": ["GPON00A1"]})
         assert resp.status_code == 200
         af = resp.json()["afectados"][0]
         assert af["documento"] == "*-1"       # _mask keep=2

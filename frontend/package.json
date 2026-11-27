@@ -1,0 +1,32 @@
+{
+  "name": "agente-monitor-dashboard",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite dev",
+    "build": "vite build",
+    "preview": "vite preview",
+    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "check:config": "node scripts/check-config-roundtrip.mjs",
+    "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
+    "serve:build": "node scripts/serve-static.mjs"
+  },
+  "devDependencies": {
+    "@sveltejs/adapter-static": "3.0.6",
+    "@sveltejs/kit": "2.70.4",
+    "@sveltejs/vite-plugin-svelte": "4.0.4",
+    "@types/node": "20.17.6",
+    "autoprefixer": "10.4.20",
+    "postcss": "8.4.47",
+    "svelte": "5.59.2",
+    "svelte-check": "4.3.3",
+    "tailwindcss": "3.4.14",
+    "typescript": "5.6.3",
+    "vite": "5.4.11"
+  },
+  "dependencies": {
+    "layerchart": "2.13.0",
+    "uplot": "1.6.31"
+  }
+}

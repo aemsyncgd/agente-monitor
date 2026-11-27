@@ -9,6 +9,7 @@ import type {
   DashboardConfig,
   DeviceRef,
   Health,
+  LegacyTvConfig,
   MikrotikInfo,
   OnuInfo,
   OltInfo,
@@ -393,51 +394,72 @@ export function mergeConfig<T extends DashboardConfig>(base: T, incoming: unknow
   };
 }
 
-/** Adaptación del endpoint legacy /api/tv/config al modelo dinámico. */
+const LEGACY_TV_DEFAULTS = {
+  wan1_interface: '1sfp-sfpplus3-WAN_3-UPSTREAM',
+  wan2_interface: 'vlan251_UPSTREAM',
+  wan2_sfp_physical: '1sfp-sfpplus1-WAN_1-UPSTREAM'
+};
+
+/** Adaptación del endpoint legacy /api/tv/config al modelo dinámico (idempotente). */
 export function adaptLegacyTvConfig(payload: unknown, base: DashboardConfig): DashboardConfig {
   const legacy = row(payload);
   const seconds = number(legacy.refresh_seconds, base.tv.refreshSeconds);
-  const selected = Array.isArray(legacy.selected_interfaces)
+  const selectedRaw = Array.isArray(legacy.selected_interfaces)
     ? (legacy.selected_interfaces as unknown[]).map((value) => text(value)).filter(Boolean)
     : [];
-  const interfacesWidgets: DashboardConfig['widgets'] = selected.slice(0, 12).map((name, index) => ({
-    id: `w-iface:${slug(name)}`,
-    key: `interface:${name}`,
-    label: name,
-    type: 'chart',
-    unit: 'bps',
-    color: '#60a5fa',
-    visible: true,
-    views: ['backbone', 'tv/backbone'],
-    order: 100 + index,
-    enabled: true,
-    deviceId: text(legacy.wan1_interface) ? `mk:${slug(text(legacy.wan1_interface))}` : undefined
-  }));
+  const selected = [...new Set(selectedRaw)];
+  const legacyTv: LegacyTvConfig = {
+    wan1_interface: text(legacy.wan1_interface) || LEGACY_TV_DEFAULTS.wan1_interface,
+    wan2_interface: text(legacy.wan2_interface) || LEGACY_TV_DEFAULTS.wan2_interface,
+    wan2_sfp_physical: text(legacy.wan2_sfp_physical) || LEGACY_TV_DEFAULTS.wan2_sfp_physical,
+    selected_interfaces: selected,
+    refresh_seconds: clamp(seconds, 2, 3600, 10)
+  };
+  const previous = new Map(
+    base.widgets
+      .filter((widget) => widget.key.startsWith('interface:'))
+      .map((widget) => [widget.key, widget])
+  );
+  const interfacesWidgets: DashboardConfig['widgets'] = selected.map((name, index) =>
+    previous.get(`interface:${name}`) ?? {
+      id: `w-iface:${slug(name)}`,
+      key: `interface:${name}`,
+      label: name,
+      type: 'chart',
+      unit: 'bps',
+      color: '#60a5fa',
+      visible: true,
+      views: ['backbone', 'tv/backbone'],
+      order: 100 + index,
+      enabled: true,
+      deviceId: `mk:${slug(legacyTv.wan1_interface)}`
+    }
+  );
   return {
     ...base,
     updatedAt: new Date().toISOString(),
-    tv: { ...base.tv, refreshSeconds: clamp(seconds, 2, 3600, 10) },
-    widgets: interfacesWidgets.length ? [...base.widgets, ...interfacesWidgets] : base.widgets
+    tv: { ...base.tv, refreshSeconds: legacyTv.refresh_seconds },
+    legacyTv,
+    widgets: interfacesWidgets.length
+      ? [...base.widgets.filter((widget) => !widget.key.startsWith('interface:')), ...interfacesWidgets]
+      : base.widgets
   };
 }
 
 /** Inverso de adaptLegacyTvConfig: guarda la config de la SPA en /api/tv/config. */
-export function toLegacyTvConfig(config: DashboardConfig): {
-  wan1_interface: string;
-  wan2_interface: string;
-  wan2_sfp_physical: string;
-  selected_interfaces: string[];
-  refresh_seconds: number;
-} {
-  const wanWidget = config.widgets.find((widget) => widget.deviceId?.startsWith('mk:'));
-  return {
-    wan1_interface: text(wanWidget?.label) || '1sfp-sfpplus3-WAN_3-UPSTREAM',
-    wan2_interface: 'vlan251_UPSTREAM',
-    wan2_sfp_physical: '1sfp-sfpplus1-WAN_1-UPSTREAM',
-    selected_interfaces: config.widgets
+export function toLegacyTvConfig(config: DashboardConfig): LegacyTvConfig {
+  const legacy = config.legacyTv;
+  const selected = [...new Set(
+    config.widgets
       .filter((widget) => widget.key.startsWith('interface:'))
       .map((widget) => widget.key.slice('interface:'.length))
-      .filter(Boolean),
+      .filter(Boolean)
+  )];
+  return {
+    wan1_interface: legacy?.wan1_interface || LEGACY_TV_DEFAULTS.wan1_interface,
+    wan2_interface: legacy?.wan2_interface || LEGACY_TV_DEFAULTS.wan2_interface,
+    wan2_sfp_physical: legacy?.wan2_sfp_physical || LEGACY_TV_DEFAULTS.wan2_sfp_physical,
+    selected_interfaces: selected,
     refresh_seconds: clamp(config.tv.refreshSeconds, 2, 3600, 10)
   };
 }

@@ -169,6 +169,15 @@ export interface TvVisualConfig {
   hideCursorMs: number;
 }
 
+/** Espejo exacto de `/api/tv/config`; se conserva para no perderlo al guardar. */
+export interface LegacyTvConfig {
+  wan1_interface: string;
+  wan2_interface: string;
+  wan2_sfp_physical: string;
+  selected_interfaces: string[];
+  refresh_seconds: number;
+}
+
 export interface DashboardConfig {
   version: number;
   updatedAt: string;
@@ -178,6 +187,7 @@ export interface DashboardConfig {
   tv: TvVisualConfig;
   widgets: WidgetConfig[];
   devices: DeviceRef[];
+  legacyTv?: LegacyTvConfig;
 }
 
 export interface AccessEntry {

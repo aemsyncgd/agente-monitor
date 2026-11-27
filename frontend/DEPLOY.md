@@ -64,6 +64,7 @@ Salvo `/api/auth/me`, todos vienen en el repo desde antes; si el producción est
 export PATH=/tmp/opencode/node/bin:$PATH
 cd /home/monitor/agente-monitor/frontend
 npm run check                 # 0 errores, 0 warnings
+npm run check:config          # round-trip de /api/tv/config sin perder campos
 BASE_PATH= npm run build      # genera frontend/build/ para la raíz (en :5173)
 
 # Verificación del artefacto antes de copiar

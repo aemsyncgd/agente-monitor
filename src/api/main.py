@@ -123,7 +123,7 @@ if cors_origins:
         allow_origins=cors_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH"],
-        allow_headers=["X-API-Key", "Content-Type", "Authorization"],
+        allow_headers=["Content-Type", "Authorization"],
     )
     logger.info(f"CORS enabled for origins: {cors_origins}")
 else:

@@ -1,6 +1,7 @@
 /**
- * Sesión en memoria + sessionStorage. No guarda secretos de forma persistente:
- * el access token vive solo en la pestaña y se envía como Bearer al backend.
+ * Sesión en memoria + sessionStorage. Durante la transición no hay credenciales:
+ * la sesión es local-admin y no se guardan secretos. Los helpers OIDC/TV se
+ * conservan para cuando se active el nuevo sistema de autenticación.
  */
 import { browser } from '$app/environment';
 import { envConfig } from '$lib/config/env';
@@ -47,7 +48,7 @@ function persist(): void {
   }
 }
 
-/** Carga la sesión y extrae (y borra de la URL) el token de pantalla TV. */
+/** Carga la sesión. Fase sin autenticación: no se leen ni guardan tokens. */
 export function initSession(): void {
   if (!browser) return;
   try {
@@ -59,12 +60,11 @@ export function initSession(): void {
   } catch {
     current = localSession();
   }
-  consumeRoomTokenFromUrl();
   emit();
 }
 
 /**
- * ?tv_token=... / ?room_key=... se mueve a sessionStorage y se elimina del
+ * Preparado para el nuevo auth: ?tv_token=... / ?room_key=... se mueve a sessionStorage y se elimina del
  * historial para no filtrarlo en referrers ni en el historial del navegador.
  */
 export function consumeRoomTokenFromUrl(): string | null {
