@@ -10,6 +10,14 @@ const target = join(tmpDir, 'agente-monitor-devices-admin.ts');
 const sourceOf = (relative) =>
   readFileSync(new URL(relative, import.meta.url), 'utf8').replace(/^import[\s\S]*?;\s*$/gm, '');
 
+const uiSource = (relative) => {
+  try {
+    return readFileSync(new URL(relative, import.meta.url), 'utf8');
+  } catch {
+    return '';
+  }
+};
+
 const prelude = [
   'const failures = [];',
   "function check(name, ok) { console.log((ok ? 'PASS ' : 'FAIL ') + name); if (!ok) failures.push(name); }"
@@ -53,9 +61,22 @@ const checks = [
   "console.log('Topología de dispositivos OK');"
 ].join('\n');
 
+const tableSrc = uiSource('../src/lib/components/devices/DeviceTable.svelte');
+const formSrc = uiSource('../src/lib/components/devices/DeviceFormModal.svelte');
+const nodeModalSrc = uiSource('../src/lib/components/devices/NodeFormModal.svelte');
+const pageSrc = uiSource('../src/routes/devices/+page.svelte');
+
+const uiChecks = [
+  `check('tabla con acciones', ${/Editar/.test(tableSrc) && /Eliminar/.test(tableSrc)})`,
+  `check('modal con test', ${/testDeviceConnection/.test(formSrc) && /STATUS PARCIAL/.test(formSrc)})`,
+  `check('ip bloqueada al editar', ${/disabled=\{Boolean\(device\)\}/.test(formSrc)})`,
+  `check('modal de nodo', ${/interval_seconds/.test(nodeModalSrc)})`,
+  `check('pestañas', ${/deviceView|view === 'map'|view === 'list'/.test(pageSrc)})`
+].join('\n');
+
 writeFileSync(
   target,
-  `${sourceOf('../src/lib/utils/format.ts')}\n${sourceOf('../src/lib/devices/topology.ts')}\n${sourceOf('../src/lib/api/deviceAdmin.ts')}\n${prelude}\n${checks}\n`
+  `${sourceOf('../src/lib/utils/format.ts')}\n${sourceOf('../src/lib/devices/topology.ts')}\n${sourceOf('../src/lib/api/deviceAdmin.ts')}\n${prelude}\n${checks}\n${uiChecks}\n`
 );
 try {
   process.stdout.write(execFileSync(process.execPath, ['--experimental-strip-types', target], { encoding: 'utf8' }));
