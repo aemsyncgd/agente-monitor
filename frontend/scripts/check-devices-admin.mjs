@@ -42,13 +42,20 @@ const checks = [
   "check('layout finito', Object.values(layoutTopology(top)).every(p => Number.isFinite(p.x) && Number.isFinite(p.y)));",
   "check('core arriba', layoutTopology(top)['__core__'].y === 0);",
   "check('sin metricas para externo', mapNodeMetrics(top.nodesMap['ext:203.0.113.9'], {mikrotiks:[],olts:[]}) === null);",
+  "const mkForm = { node:'N1', ip:'10.0.0.1', hostname:'mk1', community:'', role:'principal', modelo:'RB5009', conectado_a:'' };",
+  "const oltForm = { node:'N1', ip:'10.0.0.3', hostname:'olt1', community:'', modelo:'V1600G1', pon_count:8, descripcion:'', conectado_a:'mk2' };",
+  "check('community vacía', normalizeCommunity('  ') === 'public');",
+  "check('community conservada', normalizeCommunity(' privada ') === 'privada');",
+  "check('endpoint de alta', deviceEndpoint('mikrotik', mkForm, '').path === '/api/nodes/N1/mikrotiks' && deviceEndpoint('mikrotik', mkForm, '').method === 'POST');",
+  "check('endpoint de edición', deviceEndpoint('olt', oltForm, '10.0.0.3').path === '/api/nodes/olts/10.0.0.3' && deviceEndpoint('olt', oltForm, '10.0.0.3').method === 'PUT');",
+  "check('payload de prueba', testPayload('olt', oltForm).type === 'olt' && testPayload('olt', oltForm).community === 'public' && testPayload('olt', oltForm).ip === '10.0.0.3');",
   'if (failures.length) { console.error(failures.join(", ")); process.exit(1); }',
   "console.log('Topología de dispositivos OK');"
 ].join('\n');
 
 writeFileSync(
   target,
-  `${sourceOf('../src/lib/utils/format.ts')}\n${sourceOf('../src/lib/devices/topology.ts')}\n${prelude}\n${checks}\n`
+  `${sourceOf('../src/lib/utils/format.ts')}\n${sourceOf('../src/lib/devices/topology.ts')}\n${sourceOf('../src/lib/api/deviceAdmin.ts')}\n${prelude}\n${checks}\n`
 );
 try {
   process.stdout.write(execFileSync(process.execPath, ['--experimental-strip-types', target], { encoding: 'utf8' }));
