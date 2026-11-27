@@ -12,6 +12,7 @@
     "check:traffic": "node scripts/check-traffic-series.mjs",
     "check:nodes": "node scripts/check-nodes.mjs",
     "check:devices": "node scripts/check-device-details.mjs",
+    "check:devices-admin": "node scripts/check-devices-admin.mjs",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "serve:build": "node scripts/serve-static.mjs"
   },

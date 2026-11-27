@@ -237,6 +237,7 @@ export function adaptMikrotikMetrics(payload: unknown, base: MikrotikInfo[]): Mi
       sysDescr: text(pick(item, ['sys_descr', 'sysDescr']), fallback.sysDescr ?? ''),
       pppoeOnline: number(pick(item, ['pppoe_online']), fallback.pppoeOnline ?? 0),
       pppoeTotal: number(pick(item, ['pppoe_total']), fallback.pppoeTotal ?? 0),
+      freeMemoryBytes: number(pick(item, ['free_memory', 'free_memory_bytes']), fallback.freeMemoryBytes ?? 0),
       time: text(pick(item, ['time']), fallback.time ?? '')
     };
   });
@@ -264,6 +265,8 @@ export function adaptOltMetrics(payload: unknown, base: OltInfo[]): OltInfo[] {
       tempC: number(pick(item, ['temperature', 'temp_c', 'temp']), fallback.tempC ?? 0),
       onusOnline: number(pick(item, ['onus_online', 'online_onus', 'onu_online']), fallback.onusOnline ?? 0),
       onusTotal: number(pick(item, ['onus_total', 'total_onus', 'onu_count']), fallback.onusTotal ?? 0),
+      rxBps: number(pick(item, ['rx_bps', 'rx']), fallback.rxBps ?? 0),
+      txBps: number(pick(item, ['tx_bps', 'tx']), fallback.txBps ?? 0),
       modelo: text(pick(item, ['modelo', 'model']), fallback.modelo ?? ''),
       sysName: text(pick(item, ['sys_name', 'sysName']), fallback.sysName ?? ''),
       uptime: number(pick(item, ['uptime']), fallback.uptime ?? 0),

@@ -1,0 +1,58 @@
+/** Verifica la topología y los helpers administrativos del menú Dispositivos. */
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
+
+const tmpDir = '/tmp/opencode';
+mkdirSync(tmpDir, { recursive: true });
+const target = join(tmpDir, 'agente-monitor-devices-admin.ts');
+
+const sourceOf = (relative) =>
+  readFileSync(new URL(relative, import.meta.url), 'utf8').replace(/^import[\s\S]*?;\s*$/gm, '');
+
+const prelude = [
+  'const failures = [];',
+  "function check(name, ok) { console.log((ok ? 'PASS ' : 'FAIL ') + name); if (!ok) failures.push(name); }"
+].join('\n');
+
+const checks = [
+  'const devices = [',
+  "  {kind:'mikrotik', ip:'10.0.0.1', hostname:'mk1', node:'N1', role:'principal', modelo:'RB5009', conectado_a:''},",
+  "  {kind:'mikrotik', ip:'10.0.0.2', hostname:'mk2', node:'N1', role:'distribucion', modelo:'RB5009', conectado_a:'10.0.0.1'},",
+  "  {kind:'olt', ip:'10.0.0.3', hostname:'olt1', node:'N1', modelo:'V1600G1', conectado_a:'mk2'},",
+  "  {kind:'mikrotik', ip:'10.0.0.4', hostname:'mk3', node:'N1', conectado_a:'203.0.113.9'},",
+  "  {kind:'mikrotik', ip:'10.0.0.1', hostname:'mk1', node:'N1', role:'principal', conectado_a:''}",
+  '];',
+  'const top = buildTopology(devices);',
+  "check('core presente', top.nodesMap['__core__'].type === 'core');",
+  "check('equipos gestionados', top.nodes.filter(n => ['mikrotik','olt'].includes(n.type)).length === 4);",
+  "check('uplink externo', Boolean(top.nodesMap['ext:203.0.113.9']));",
+  "check('enlace virtual', top.edges.some(e => e.from === 'ext:203.0.113.9' && e.to === '__core__' && e.virtual));",
+  "check('aristas deduplicadas', top.edges.filter(e => e.from === 'mikrotik:10.0.0.1' && e.to === '__core__').length === 1);",
+  "check('ruta al core', computeSelection(top, 'olt:10.0.0.3').path.join('>') === 'olt:10.0.0.3>mikrotik:10.0.0.2>mikrotik:10.0.0.1>__core__');",
+  "check('afectados por ruta', computeSelection(top, 'mikrotik:10.0.0.1').affected.map(n => n.id).join(',') === 'mikrotik:10.0.0.2,olt:10.0.0.3');",
+  "check('selección sin ciclo', computeSelection(top, '__core__').path.length >= 1 && computeSelection(top, 'ext:203.0.113.9').path.includes('__core__'));",
+  "check('impacto core', impactTextFor(top.nodesMap['__core__'], []).includes('toda la red'));",
+  "check('impacto externo', impactTextFor(top.nodesMap['ext:203.0.113.9'], []).includes('enlace'));",
+  "check('impacto equipo', impactTextFor(top.nodesMap['olt:10.0.0.3'], [top.nodesMap['olt:10.0.0.3']]).includes('OLTs'));",
+  "check('busqueda por hostname', filterManagedDevices(devices, 'mk2', 'all').length === 1);",
+  "check('busqueda por rol', filterManagedDevices(devices, 'distribucion', 'all').map(d => d.ip).join(',') === '10.0.0.2');",
+  "check('filtro por tipo', filterManagedDevices(devices, '', 'olt').length === 1);",
+  "check('precedencia de estado', resolveDeviceStatus({kind:'mikrotik',ip:'x',hostname:'x',node:'',status:'online'}, false) === 'online' && resolveDeviceStatus({kind:'mikrotik',ip:'x',hostname:'x',node:''}, true) === 'ping' && resolveDeviceStatus({kind:'mikrotik',ip:'x',hostname:'x',node:''}, false) === 'down');",
+  "check('layout finito', Object.values(layoutTopology(top)).every(p => Number.isFinite(p.x) && Number.isFinite(p.y)));",
+  "check('core arriba', layoutTopology(top)['__core__'].y === 0);",
+  "check('sin metricas para externo', mapNodeMetrics(top.nodesMap['ext:203.0.113.9'], {mikrotiks:[],olts:[]}) === null);",
+  'if (failures.length) { console.error(failures.join(", ")); process.exit(1); }',
+  "console.log('Topología de dispositivos OK');"
+].join('\n');
+
+writeFileSync(
+  target,
+  `${sourceOf('../src/lib/utils/format.ts')}\n${sourceOf('../src/lib/devices/topology.ts')}\n${prelude}\n${checks}\n`
+);
+try {
+  process.stdout.write(execFileSync(process.execPath, ['--experimental-strip-types', target], { encoding: 'utf8' }));
+} catch (error) {
+  process.stderr.write(`${error.stdout || ''}${error.stderr || ''}`);
+  process.exit(1);
+}

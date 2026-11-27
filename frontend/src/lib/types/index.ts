@@ -37,6 +37,7 @@ export interface MikrotikInfo extends DeviceRef {
   pppoeTotal?: number;
   uptimeHw?: number;
   uptimeNet?: number;
+  freeMemoryBytes?: number;
   time?: string;
 }
 
@@ -49,6 +50,8 @@ export interface OltInfo extends DeviceRef {
   onusOnline?: number;
   onusTotal?: number;
   opticalWarnings?: number;
+  rxBps?: number;
+  txBps?: number;
   modelo?: string;
   sysName?: string;
   uptime?: number;
@@ -245,4 +248,95 @@ export interface SessionInfo {
 export interface ApiResult<T> {
   data: T;
   source: DataSource;
+}
+
+/** Inventario crudo del menú Dispositivos (campos que el snapshot canónico no conserva). */
+export type ManagedKind = 'mikrotik' | 'olt';
+
+export interface ManagedDevice {
+  kind: ManagedKind;
+  ip: string;
+  hostname: string;
+  node: string;
+  community?: string;
+  role?: string;
+  modelo?: string;
+  conectado_a?: string;
+  pon_count?: number;
+  descripcion?: string;
+  status?: string;
+  pingOk?: boolean;
+}
+
+export interface ManagedInventory {
+  mikrotiks: ManagedDevice[];
+  olts: ManagedDevice[];
+  pingOkByIp: Record<string, boolean>;
+}
+
+export type TopologyNodeStatus = 'online' | 'ping' | 'down' | 'core' | 'external';
+export type TopologyNodeType = 'core' | 'external' | 'mikrotik' | 'olt';
+
+export interface TopologyNode {
+  id: string;
+  label: string;
+  ip: string;
+  node: string;
+  type: TopologyNodeType;
+  status: TopologyNodeStatus;
+  device: ManagedDevice | null;
+}
+
+export interface TopologyEdge {
+  from: string;
+  to: string;
+  virtual: boolean;
+}
+
+export interface Topology {
+  nodes: TopologyNode[];
+  edges: TopologyEdge[];
+  nodesMap: Record<string, TopologyNode>;
+}
+
+export interface MapSelection {
+  node: TopologyNode;
+  path: Array<{ id: string; label: string; type: TopologyNodeType }>;
+  affected: TopologyNode[];
+  impactText: string;
+  metrics: Record<string, string> | null;
+  showAffected: boolean;
+}
+
+export interface DeviceTestResult {
+  success: boolean;
+  logs: string[];
+  details?: Record<string, unknown>;
+}
+
+export interface MikrotikFormValues {
+  node: string;
+  ip: string;
+  hostname: string;
+  community: string;
+  role: string;
+  modelo: string;
+  conectado_a: string;
+}
+
+export interface OltFormValues {
+  node: string;
+  ip: string;
+  hostname: string;
+  community: string;
+  modelo: string;
+  pon_count: number;
+  descripcion: string;
+  conectado_a: string;
+}
+
+export interface NodeFormValues {
+  name: string;
+  description: string;
+  interval_seconds: number;
 }
