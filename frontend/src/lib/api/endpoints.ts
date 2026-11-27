@@ -16,7 +16,8 @@ import {
   toLegacyTvConfig,
   slug,
   trafficSeriesFromHistories,
-  type Inventory
+  type Inventory,
+  type TrafficGroup
 } from './adapters';
 import {
   TRAFFIC_CACHE_MS,
@@ -129,7 +130,7 @@ async function fetchTrafficSeries(
     return { series: trafficCache.series, warnings: [] };
   }
 
-  const groups: Array<{ label: string; rows: unknown[] }> = [];
+  const groups: TrafficGroup[] = [];
   const warnings: string[] = [];
   for (const source of TRAFFIC_SOURCES) {
     const device = inventory.mikrotiks.find(
@@ -139,12 +140,12 @@ async function fetchTrafficSeries(
       warnings.push(`Tráfico: ${source.deviceName} no está en el inventario.`);
       continue;
     }
-    for (const interfaceName of source.interfaces) {
+    for (const sourceInterface of source.interfaces) {
       const params = new URLSearchParams({
         device_type: 'mikrotik',
         device_ip: device.ip,
         device_name: device.name,
-        interface_name: interfaceName,
+        interface_name: sourceInterface.name,
         range_key: TRAFFIC_RANGE_KEY
       });
       try {
@@ -153,11 +154,12 @@ async function fetchTrafficSeries(
           { signal, timeoutMs: 12_000 }
         );
         groups.push({
-          label: `${device.name} · ${interfaceName}`,
+          label: sourceInterface.label,
+          name: sourceInterface.name,
           rows: Array.isArray(payload.points) ? payload.points : []
         });
       } catch {
-        warnings.push(`Serie de tráfico no disponible: ${interfaceName}.`);
+        warnings.push(`Serie de tráfico no disponible: ${sourceInterface.name}.`);
       }
     }
   }

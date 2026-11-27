@@ -1,13 +1,21 @@
 /** Fuentes reales de tráfico agregado (mismo criterio que el dashboard clásico). */
+export interface TrafficInterface {
+  name: string;
+  label: string;
+}
+
 export interface TrafficSource {
   deviceName: string;
-  interfaces: string[];
+  interfaces: TrafficInterface[];
 }
 
 export const TRAFFIC_SOURCES: TrafficSource[] = [
   {
     deviceName: 'VIDANET-BACKBONE',
-    interfaces: ['1sfp-sfpplus3-WAN_3-BESSER', 'vlan251_TECNOVEN']
+    interfaces: [
+      { name: '1sfp-sfpplus3-WAN_3-BESSER', label: 'WAN BESSER' },
+      { name: 'vlan251_TECNOVEN', label: 'vlan251_TECNOVEN' }
+    ]
   }
 ];
 

@@ -317,24 +317,45 @@ export function adaptSeriesHistory(payload: unknown, fallback: SeriesInfo[]): Se
  * Agrega las historias reales de `/api/v1/traffic/history` de varias interfaces.
  * Alinea por timestamp y produce tráfico total, Rx y Tx en bps.
  */
-export function trafficSeriesFromHistories(
-  groups: Array<{ label: string; rows: unknown[] }>
-): SeriesInfo[] {
+export interface TrafficGroup {
+  label: string;
+  name?: string;
+  rows: unknown[];
+}
+
+/** Identificador estable y legible para la serie por interfaz. */
+export function trafficSeriesId(label: string): string {
+  const slug = label
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9_]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return `traffic:${slug || 'interface'}`;
+}
+
+export function trafficSeriesFromHistories(groups: TrafficGroup[]): SeriesInfo[] {
   const total = new Map<number, number>();
   const rx = new Map<number, number>();
   const tx = new Map<number, number>();
+  const perGroup = new Map<string, Map<number, number>>();
   const add = (target: Map<number, number>, time: number, value: number): void => {
     if (!Number.isFinite(time) || !Number.isFinite(value)) return;
     target.set(time, (target.get(time) ?? 0) + value);
   };
 
   for (const group of groups) {
+    const local = perGroup.get(group.label) ?? new Map<number, number>();
+    perGroup.set(group.label, local);
     for (const raw of group.rows) {
       const item = row(raw);
       const time = toEpochSeconds(pick(item, ['time', '_time']), Number.NaN);
-      add(rx, time, number(pick(item, ['rx_bps']), 0));
-      add(tx, time, number(pick(item, ['tx_bps']), 0));
-      add(total, time, number(pick(item, ['rx_bps']), 0) + number(pick(item, ['tx_bps']), 0));
+      const inbound = number(pick(item, ['rx_bps']), 0);
+      const outbound = number(pick(item, ['tx_bps']), 0);
+      add(rx, time, inbound);
+      add(tx, time, outbound);
+      add(total, time, inbound + outbound);
+      add(local, time, inbound + outbound);
     }
   }
 
@@ -344,14 +365,22 @@ export function trafficSeriesFromHistories(
       .slice(-TRAFFIC_MAX_POINTS)
       .map(([time, value]) => ({ time, value }));
 
-  const definitions: Array<{ id: string; label: string; map: Map<number, number> }> = [
-    { id: 'traffic', label: 'Tráfico total (Rx+Tx)', map: total },
-    { id: 'traffic-rx', label: 'Tráfico entrante (Rx)', map: rx },
-    { id: 'traffic-tx', label: 'Tráfico saliente (Tx)', map: tx }
+  const definitions: Array<{ id: string; label: string; unit: string; points: SeriesPoint[] }> = [
+    { id: 'traffic', label: 'Tráfico total (Rx+Tx)', unit: 'bps', points: points(total) },
+    { id: 'traffic-rx', label: 'Tráfico entrante (Rx)', unit: 'bps', points: points(rx) },
+    { id: 'traffic-tx', label: 'Tráfico saliente (Tx)', unit: 'bps', points: points(tx) }
   ];
-  return definitions
-    .map(({ id, label, map }) => ({ id, label, unit: 'bps', points: points(map) }))
-    .filter((series) => series.points.length > 1);
+  for (const group of groups) {
+    const local = perGroup.get(group.label);
+    if (!local) continue;
+    definitions.push({
+      id: trafficSeriesId(group.label),
+      label: group.label,
+      unit: 'Gbps',
+      points: points(local).map((point) => ({ time: point.time, value: point.value / 1e9 }))
+    });
+  }
+  return definitions.filter((series) => series.points.length > 1);
 }
 
 // ── Configuración dinámica ────────────────────────────────────────────────────

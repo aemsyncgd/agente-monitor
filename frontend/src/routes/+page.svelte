@@ -7,7 +7,11 @@
   import EmptyState from '$lib/components/ui/EmptyState.svelte';
   import { snapshot } from '$lib/stores/snapshot';
 
-  $: chartSeries = $snapshot.series.filter((series) => series.id === 'latency' || series.id === 'traffic');
+  $: chartSeries = $snapshot.series.filter(
+    (series) => series.id === 'latency' || series.id.startsWith('traffic:')
+  );
+  $: latencySeries = $snapshot.series.filter((series) => series.id === 'latency');
+  $: latencyNow = latencySeries[0]?.points.at(-1)?.value;
 </script>
 
 <svelte:head><title>Resumen · Agente Monitor</title></svelte:head>
@@ -16,7 +20,18 @@
   <SummaryGrid view="home" />
 
   <div class="grid gap-4 xl:grid-cols-[1.35fr_1fr]">
-    <Card title="Tendencias de red" subtitle="Tráfico real de VIDANET-BACKBONE: WAN BESSER + vlan251_TECNOVEN">
+    <Card title="Tendencias de red" subtitle="Tráfico por interfaz · Gbps · VIDANET-BACKBONE">
+      <div slot="actions" class="flex shrink-0 items-center gap-2 pb-1">
+        <div class="text-right leading-tight">
+          <p class="text-[10px] uppercase tracking-wide text-surface-500">Latencia</p>
+          <p class="text-sm font-semibold text-surface-200">
+            {latencyNow === undefined ? '—' : `${latencyNow.toFixed(0)} ms`}
+          </p>
+        </div>
+        {#if latencySeries.length}
+          <div class="h-10 w-20"><TrendChart series={latencySeries} height={40} compact /></div>
+        {/if}
+      </div>
       {#if chartSeries.length}
         <TrendChart series={chartSeries} height={250} />
       {:else}
