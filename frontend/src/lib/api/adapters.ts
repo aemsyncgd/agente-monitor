@@ -263,7 +263,12 @@ export function adaptOltMetrics(payload: unknown, base: OltInfo[]): OltInfo[] {
       memoryPct: number(pick(item, ['memory_pct', 'mem_pct', 'memory']), fallback.memoryPct ?? 0),
       tempC: number(pick(item, ['temperature', 'temp_c', 'temp']), fallback.tempC ?? 0),
       onusOnline: number(pick(item, ['onus_online', 'online_onus', 'onu_online']), fallback.onusOnline ?? 0),
-      onusTotal: number(pick(item, ['onus_total', 'total_onus', 'onu_count']), fallback.onusTotal ?? 0)
+      onusTotal: number(pick(item, ['onus_total', 'total_onus', 'onu_count']), fallback.onusTotal ?? 0),
+      modelo: text(pick(item, ['modelo', 'model']), fallback.modelo ?? ''),
+      sysName: text(pick(item, ['sys_name', 'sysName']), fallback.sysName ?? ''),
+      uptime: number(pick(item, ['uptime']), fallback.uptime ?? 0),
+      time: text(pick(item, ['time']), fallback.time ?? ''),
+      node: text(pick(item, ['nodo', 'node']), fallback.node ?? '')
     };
   });
 }

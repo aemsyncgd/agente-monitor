@@ -49,6 +49,10 @@ export interface OltInfo extends DeviceRef {
   onusOnline?: number;
   onusTotal?: number;
   opticalWarnings?: number;
+  modelo?: string;
+  sysName?: string;
+  uptime?: number;
+  time?: string;
 }
 
 /** Tarjeta de nodo del inventario real (/api/nodes/). */

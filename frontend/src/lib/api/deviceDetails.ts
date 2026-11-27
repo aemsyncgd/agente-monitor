@@ -21,8 +21,51 @@ async function cached<T>(key: string, load: () => Promise<T>, signal?: AbortSign
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.value as T;
   const value = await load();
-  cache.set(key, { at: Date.now(), value });
+  if (!signal?.aborted) cache.set(key, { at: Date.now(), value });
   return value;
+}
+
+/** Consultas del modal OLT: interfaces, potencia óptica y ubicación de clientes. */
+export interface OltDetails {
+  interfaces: DeviceRow[];
+  power: DeviceRow[];
+  clients: DeviceRow[];
+}
+
+export async function fetchOltDetails(
+  oltName: string,
+  signal?: AbortSignal
+): Promise<OltDetails> {
+  return cached(
+    `olt:${oltName}`,
+    async () => {
+      const ifaceParams = new URLSearchParams({ device_name: oltName });
+      const powerParams = new URLSearchParams({ olt_name: oltName, hours: '24' });
+      const clientParams = new URLSearchParams({ olt_name: oltName, hours: '6' });
+      const load = async (path: string): Promise<DeviceRow[]> => {
+        try {
+          return rows(await apiFetch<unknown>(path, { signal, timeoutMs: 15_000 }));
+        } catch (error) {
+          if (signal?.aborted) throw error;
+          return [];
+        }
+      };
+      const [interfaces, power, clients] = await Promise.all([
+        load(`/api/v1/metrics/olt/interfaces?${ifaceParams.toString()}`),
+        load(`/api/v1/metrics/olt/power?${powerParams.toString()}`),
+        load(`/api/v1/metrics/clients?${clientParams.toString()}`)
+      ]);
+      lastWarning = !interfaces.length
+        ? 'No se pudieron cargar los detalles de esta OLT.'
+        : !power.length
+          ? 'Sin lecturas ópticas recientes para esta OLT.'
+          : !clients.length
+            ? 'Sin ubicación de clientes para esta OLT.'
+            : '';
+      return { interfaces, power, clients };
+    },
+    signal
+  );
 }
 
 function rows(payload: unknown): DeviceRow[] {

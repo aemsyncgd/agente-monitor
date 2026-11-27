@@ -2,9 +2,12 @@
   import Card from '../ui/Card.svelte';
   import StatusPill from '../ui/StatusPill.svelte';
   import EmptyState from '../ui/EmptyState.svelte';
+  import OltDetailModal from '$lib/components/nodes/OltDetailModal.svelte';
   import { snapshot } from '$lib/stores/snapshot';
+  import type { OltInfo } from '$lib/types';
 
   $: olts = $snapshot.olts;
+  let selected: OltInfo | null = null;
 
   function ratio(online: number | undefined, total: number | undefined): number {
     if (!total) return 0;
@@ -18,7 +21,12 @@
   {:else}
     <div class="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
       {#each olts as olt (olt.id)}
-        <div class="rounded-lg border border-surface-700/70 bg-surface-850/60 p-3">
+        <button
+          type="button"
+          class="rounded-lg border border-surface-700/70 bg-surface-850/60 p-3 text-left transition hover:-translate-y-0.5 hover:border-sky-400/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+          aria-label="Ver detalle de {olt.name}"
+          on:click={() => (selected = olt)}
+        >
           <div class="flex items-start justify-between gap-2">
             <div class="min-w-0">
               <p class="truncate text-sm font-semibold text-surface-100">{olt.name}</p>
@@ -47,8 +55,12 @@
               <p class="tabular font-semibold {olt.opticalWarnings ? 'text-warn' : 'text-ok'}">{olt.opticalWarnings ?? 0}</p>
             </div>
           </div>
-        </div>
+        </button>
       {/each}
     </div>
   {/if}
 </Card>
+
+{#if selected}
+  <OltDetailModal olt={selected} on:close={() => (selected = null)} />
+{/if}
