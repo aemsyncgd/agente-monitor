@@ -29,6 +29,7 @@
   let txHistory: number[] = [];
   let controller: AbortController | null = null;
   let liveController: AbortController | null = null;
+  let livePending = false;
   let timer: ReturnType<typeof setInterval> | null = null;
 
   function timeOf(value: unknown): number {
@@ -68,8 +69,10 @@
   }
 
   async function pollLive(): Promise<void> {
+    // Un tick no puede cancelar una lectura SNMP lenta: se omite y se espera al siguiente.
+    if (livePending) return;
+    livePending = true;
     const mine = new AbortController();
-    liveController?.abort();
     liveController = mine;
     try {
       const result = await fetchLiveTraffic(ctx, mine.signal);
@@ -82,6 +85,11 @@
     } catch {
       if (mine.signal.aborted) return;
       live = { rx_bps: 0, tx_bps: 0, ok: false, error: 'Lectura SNMP no disponible' };
+    } finally {
+      if (liveController === mine) {
+        liveController = null;
+        livePending = false;
+      }
     }
   }
 
@@ -94,6 +102,8 @@
   onDestroy(() => {
     controller?.abort();
     liveController?.abort();
+    liveController = null;
+    livePending = false;
     if (timer) clearInterval(timer);
   });
 </script>
