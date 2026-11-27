@@ -24,11 +24,11 @@
           <p class="text-xs text-surface-500">{device.ip || 'Sin IP'} · {device.model || 'MikroTik'}</p>
           <div class="grid grid-cols-2 gap-2 text-center">
             <div class="rounded-lg border border-white/5 bg-white/[0.025] px-2 py-2">
-              <p class="tabular text-sm font-semibold text-amber-300">{device.cpuPct ?? '—'}%</p>
+              <p class="tabular text-sm font-semibold text-amber-300">{device.cpuPct === undefined ? '—' : `${device.cpuPct}%`}</p>
               <p class="text-[10px] uppercase tracking-wide text-surface-500">CPU</p>
             </div>
             <div class="rounded-lg border border-white/5 bg-white/[0.025] px-2 py-2">
-              <p class="tabular text-sm font-semibold text-sky-300">{device.memoryPct ?? '—'}%</p>
+              <p class="tabular text-sm font-semibold text-sky-300">{device.memoryPct === undefined ? '—' : `${device.memoryPct}%`}</p>
               <p class="text-[10px] uppercase tracking-wide text-surface-500">RAM</p>
             </div>
             <div class="rounded-lg border border-white/5 bg-white/[0.025] px-2 py-2">

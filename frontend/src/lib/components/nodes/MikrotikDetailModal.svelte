@@ -17,6 +17,7 @@
   export let device: MikrotikInfo;
 
   const COLUMNS_KEY = 'mk_iface_columns';
+  $: detailsKey = `mikrotik:${device.ip || device.name}`;
   const dispatch = createEventDispatcher<{
     close: void;
     traffic: {
@@ -57,6 +58,7 @@
     controller = new AbortController();
     fetchMikrotikInterfaces(device.name, device.ip ?? '', controller.signal)
       .then((rows) => (interfaces = rows))
+      .catch(() => {})
       .finally(() => (loading = false));
   });
 
@@ -148,9 +150,9 @@
 
   {#if loading}
     <p class="py-6 text-center text-sm text-surface-500">Cargando interfaces…</p>
-  {:else if deviceDetailsWarning()}
+  {:else if deviceDetailsWarning(detailsKey)}
     <p class="mb-3 rounded-lg border border-amber-400/20 bg-amber-400/5 px-3 py-2 text-xs text-amber-300">
-      {deviceDetailsWarning()}
+      {deviceDetailsWarning(detailsKey)}
     </p>
   {/if}
 

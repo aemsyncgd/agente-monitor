@@ -2,6 +2,7 @@
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import type { OltInfo } from '$lib/types';
   import DeviceDetailModal from './DeviceDetailModal.svelte';
+  import StatusPill from '$lib/components/ui/StatusPill.svelte';
   import InterfaceTrafficModal from './InterfaceTrafficModal.svelte';
   import {
     fetchOltDetails,
@@ -34,6 +35,7 @@
   let trafficCtx: TrafficContext | null = null;
   let controller: AbortController | null = null;
 
+  $: detailsKey = `olt:${olt.name}`;
   $: groups = groupPons(interfaces, power, clients, search);
   $: geRows = interfaces.filter((row) => String(row.interface_type ?? '').toUpperCase() === 'GE');
   $: geRx = geRows.reduce((sum, row) => sum + Number(row.rx_bps ?? 0), 0);
@@ -47,6 +49,7 @@
         power = details.power;
         clients = details.clients;
       })
+      .catch(() => {})
       .finally(() => (loading = false));
   });
 
@@ -95,13 +98,13 @@
   <div slot="header">
     <div class="flex flex-wrap items-center gap-3">
       <h2 class="text-lg font-semibold text-white">{olt.name}</h2>
-      <span class="rounded-md border border-emerald-400/30 px-2 py-0.5 text-[10px] font-bold text-emerald-300">ONLINE</span>
+      <StatusPill status={olt.status} />
       <span class="text-xs text-surface-400">{olt.ip ?? '—'}</span>
     </div>
     <div class="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-surface-400">
-      <span>CPU <b class="text-amber-300">{olt.cpuPct ?? '—'}%</b></span>
-      <span>RAM <b class="text-sky-300">{olt.memoryPct ?? '—'}%</b></span>
-      <span>Temp <b class="text-surface-200">{olt.tempC ?? '—'}°C</b></span>
+      <span>CPU <b class="text-amber-300">{olt.cpuPct === undefined ? '—' : `${olt.cpuPct}%`}</b></span>
+      <span>RAM <b class="text-sky-300">{olt.memoryPct === undefined ? '—' : `${olt.memoryPct}%`}</b></span>
+      <span>Temp <b class="text-surface-200">{olt.tempC === undefined ? '—' : `${olt.tempC}°C`}</b></span>
       <span>ONUs <b class="text-emerald-300">{olt.onusOnline ?? 0}/{olt.onusTotal ?? 0}</b></span>
       <span>GE RX <b class="text-cyan-300">{formatBps(geRx)}</b></span>
       <span>GE TX <b class="text-fuchsia-300">{formatBps(geTx)}</b></span>
@@ -132,8 +135,8 @@
 
   {#if loading}
     <p class="py-6 text-center text-sm text-surface-500">Cargando enlaces de la OLT…</p>
-  {:else if deviceDetailsWarning()}
-    <p class="mb-3 rounded-lg border border-amber-400/20 bg-amber-400/5 px-3 py-2 text-xs text-amber-300">{deviceDetailsWarning()}</p>
+  {:else if deviceDetailsWarning(detailsKey)}
+    <p class="mb-3 rounded-lg border border-amber-400/20 bg-amber-400/5 px-3 py-2 text-xs text-amber-300">{deviceDetailsWarning(detailsKey)}</p>
   {/if}
 
   <section class="mb-5">

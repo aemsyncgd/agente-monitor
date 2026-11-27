@@ -7,23 +7,38 @@ export type DeviceRow = Record<string, unknown>;
 
 const CACHE_MS = 5 * 60_000;
 const cache = new Map<string, { at: number; value: unknown }>();
-let lastWarning = '';
+const warnings = new Map<string, string>();
+const inflight = new Map<string, Promise<unknown>>();
 
 export function clearDeviceDetailsCache(): void {
   cache.clear();
-  lastWarning = '';
+  warnings.clear();
+  inflight.clear();
 }
 
-export function deviceDetailsWarning(): string {
-  return lastWarning;
+/** Avisos por equipo; sin clave no se devuelve nada para no filtrar avisos ajenos. */
+export function deviceDetailsWarning(key?: string): string {
+  return key ? (warnings.get(key) ?? '') : '';
+}
+
+function setWarning(key: string, message: string): void {
+  if (message) warnings.set(key, message);
+  else warnings.delete(key);
 }
 
 async function cached<T>(key: string, load: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.value as T;
-  const value = await load();
-  if (!signal?.aborted) cache.set(key, { at: Date.now(), value });
-  return value;
+  const pending = inflight.get(key) as Promise<T> | undefined;
+  if (pending) return pending;
+  const request = load()
+    .then((value) => {
+      if (!signal?.aborted) cache.set(key, { at: Date.now(), value });
+      return value;
+    })
+    .finally(() => inflight.delete(key));
+  inflight.set(key, request);
+  return request;
 }
 
 /** Consultas del modal OLT: interfaces, potencia óptica y ubicación de clientes. */
@@ -37,8 +52,9 @@ export async function fetchOltDetails(
   oltName: string,
   signal?: AbortSignal
 ): Promise<OltDetails> {
+  const key = `olt:${oltName}`;
   return cached(
-    `olt:${oltName}`,
+    key,
     async () => {
       const ifaceParams = new URLSearchParams({ device_name: oltName });
       const powerParams = new URLSearchParams({ olt_name: oltName, hours: '24' });
@@ -56,13 +72,16 @@ export async function fetchOltDetails(
         load(`/api/v1/metrics/olt/power?${powerParams.toString()}`),
         load(`/api/v1/metrics/clients?${clientParams.toString()}`)
       ]);
-      lastWarning = !interfaces.length
-        ? 'No se pudieron cargar los detalles de esta OLT.'
-        : !power.length
-          ? 'Sin lecturas ópticas recientes para esta OLT.'
-          : !clients.length
-            ? 'Sin ubicación de clientes para esta OLT.'
-            : '';
+      setWarning(
+        key,
+        !interfaces.length
+          ? 'No se pudieron cargar los detalles de esta OLT.'
+          : !power.length
+            ? 'Sin lecturas ópticas recientes para esta OLT.'
+            : !clients.length
+              ? 'Sin ubicación de clientes para esta OLT.'
+              : ''
+      );
       return { interfaces, power, clients };
     },
     signal
@@ -151,11 +170,12 @@ export async function fetchMikrotikInterfaces(
           signal,
           timeoutMs: 12_000
         });
+        setWarning(key, '');
         const all = rows(payload);
         return deviceIp ? all.filter((row) => String(row.device_ip ?? '') === deviceIp) : all;
       } catch (error) {
         if (signal?.aborted) throw error;
-        lastWarning = 'No se pudieron cargar las interfaces del equipo.';
+        setWarning(key, 'No se pudieron cargar las interfaces del equipo.');
         return [];
       }
     },

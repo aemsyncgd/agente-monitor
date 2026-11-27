@@ -21,7 +21,7 @@
     return entry.href ?? entry.children[0]?.href ?? '/';
   }
 
-  function openFlyout(entryId: string, event: MouseEvent): void {
+  function openFlyout(entryId: string, event: Event): void {
     if (!collapsed) return;
     flyoutTop = (event.currentTarget as HTMLElement).getBoundingClientRect().top;
     flyout = entryId;
@@ -44,7 +44,7 @@
     return path === '/' ? `${base}/` : `${base}${path}`;
   }
 
-  /** Las secciones protegidas siguen visibles; al pulsarlas se pide la API key. */
+  /** Las secciones protegidas siguen visibles; al pulsarlas se abre la sesión local. */
   function target(path: string): string {
     return allowed(path) ? href(path) : `${base}/login?next=${encodeURIComponent(path)}`;
   }
@@ -97,7 +97,13 @@
   <nav class="flex-1 space-y-1 overflow-y-auto px-3 py-4" aria-label="Secciones del dashboard">
     {#each navigation as entry}
       {#if isGroup(entry)}
-        <div role="presentation" on:mouseenter={(event) => openFlyout(entry.id, event)} on:mouseleave={closeFlyout}>
+        <div
+          role="presentation"
+          on:mouseenter={(event) => openFlyout(entry.id, event)}
+          on:mouseleave={closeFlyout}
+          on:focusin={(event) => openFlyout(entry.id, event)}
+          on:focusout={closeFlyout}
+        >
           <a
             href={target(groupHref(entry))}
             class="group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm transition {entry.children.some((child) => active(child.href)) || active(groupHref(entry))

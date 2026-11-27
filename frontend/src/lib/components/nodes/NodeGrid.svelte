@@ -22,7 +22,7 @@
             <p class="text-[10px] uppercase tracking-wide text-surface-500">OLTs</p>
           </div>
           <div class="rounded-lg border border-white/5 bg-white/[0.025] px-2 py-2">
-            <p class="tabular text-base font-semibold text-surface-200">{node.intervalSeconds || '—'}s</p>
+            <p class="tabular text-base font-semibold text-surface-200">{node.intervalSeconds ? `${node.intervalSeconds}s` : '—'}</p>
             <p class="text-[10px] uppercase tracking-wide text-surface-500">Intervalo</p>
           </div>
         </div>

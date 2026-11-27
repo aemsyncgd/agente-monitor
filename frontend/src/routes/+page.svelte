@@ -7,9 +7,7 @@
   import EmptyState from '$lib/components/ui/EmptyState.svelte';
   import { snapshot } from '$lib/stores/snapshot';
 
-  $: chartSeries = $snapshot.series.filter(
-    (series) => series.id === 'latency' || series.id.startsWith('traffic:')
-  );
+  $: chartSeries = $snapshot.series.filter((series) => series.id.startsWith('traffic:'));
   $: latencySeries = $snapshot.series.filter((series) => series.id === 'latency');
   $: latencyNow = latencySeries[0]?.points.at(-1)?.value;
 </script>

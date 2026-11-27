@@ -1,20 +1,34 @@
+<script context="module" lang="ts">
+  /** Pila de modales abiertos: sólo el último responde a Escape. */
+  const openModals: symbol[] = [];
+</script>
+
 <script lang="ts">
   import { createEventDispatcher, onDestroy } from 'svelte';
 
   export let zClass = 'z-[70]';
 
   const dispatch = createEventDispatcher<{ close: void }>();
+  const token = Symbol('device-detail-modal');
 
   function close(): void {
     dispatch('close');
   }
 
   function onKeydown(event: KeyboardEvent): void {
-    if (event.key === 'Escape') close();
+    if (event.key !== 'Escape' || openModals[openModals.length - 1] !== token) return;
+    event.preventDefault();
+    event.stopPropagation();
+    close();
   }
 
-  if (typeof window !== 'undefined') window.addEventListener('keydown', onKeydown);
+  if (typeof window !== 'undefined') {
+    openModals.push(token);
+    window.addEventListener('keydown', onKeydown);
+  }
   onDestroy(() => {
+    const index = openModals.indexOf(token);
+    if (index >= 0) openModals.splice(index, 1);
     if (typeof window !== 'undefined') window.removeEventListener('keydown', onKeydown);
   });
 </script>

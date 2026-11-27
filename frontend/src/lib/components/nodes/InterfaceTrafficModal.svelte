@@ -28,6 +28,7 @@
   let rxHistory: number[] = [];
   let txHistory: number[] = [];
   let controller: AbortController | null = null;
+  let liveController: AbortController | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
 
   function timeOf(value: unknown): number {
@@ -37,44 +38,49 @@
   }
 
   async function loadHistory(): Promise<void> {
+    const mine = new AbortController();
     controller?.abort();
-    controller = new AbortController();
+    controller = mine;
     loading = true;
     warning = '';
     try {
-      const result = await fetchInterfaceTraffic(ctx, rangeKey, controller.signal);
-      const rx = result.points
-        .map((point) => ({ time: timeOf(point.time), value: toGbps(Number(point.rx_bps ?? 0)) }))
-        .filter((point) => Number.isFinite(point.time))
-        .slice(-500);
-      const tx = result.points
-        .map((point) => ({ time: timeOf(point.time), value: toGbps(Number(point.tx_bps ?? 0)) }))
-        .filter((point) => Number.isFinite(point.time))
-        .slice(-500);
+      const result = await fetchInterfaceTraffic(ctx, rangeKey, mine.signal);
+      const points = (field: 'rx_bps' | 'tx_bps') =>
+        result.points
+          .filter((point) => point[field] !== null && point[field] !== undefined)
+          .map((point) => ({ time: timeOf(point.time), value: toGbps(Number(point[field])) }))
+          .filter((point) => Number.isFinite(point.time))
+          .slice(-500);
+      if (mine.signal.aborted) return;
       series = [
-        { id: 'rx', label: `RX · ${ctx.interfaceName}`, unit: 'Gbps', points: rx },
-        { id: 'tx', label: `TX · ${ctx.interfaceName}`, unit: 'Gbps', points: tx }
+        { id: 'rx', label: `RX · ${ctx.interfaceName}`, unit: 'Gbps', points: points('rx_bps') },
+        { id: 'tx', label: `TX · ${ctx.interfaceName}`, unit: 'Gbps', points: points('tx_bps') }
       ];
       daily = result.daily;
-    } catch (error) {
-      if (controller.signal.aborted) return;
+    } catch {
+      if (mine.signal.aborted) return;
       series = [];
       daily = [];
       warning = 'No se pudo cargar el histórico de tráfico.';
     } finally {
-      if (!controller.signal.aborted) loading = false;
+      if (!mine.signal.aborted) loading = false;
     }
   }
 
   async function pollLive(): Promise<void> {
+    const mine = new AbortController();
+    liveController?.abort();
+    liveController = mine;
     try {
-      const result = await fetchLiveTraffic(ctx);
+      const result = await fetchLiveTraffic(ctx, mine.signal);
+      if (mine.signal.aborted) return;
       live = result;
       if (!result.error) {
         rxHistory = [...rxHistory, toGbps(result.rx_bps)].slice(-40);
         txHistory = [...txHistory, toGbps(result.tx_bps)].slice(-40);
       }
     } catch {
+      if (mine.signal.aborted) return;
       live = { rx_bps: 0, tx_bps: 0, ok: false, error: 'Lectura SNMP no disponible' };
     }
   }
@@ -87,6 +93,7 @@
 
   onDestroy(() => {
     controller?.abort();
+    liveController?.abort();
     if (timer) clearInterval(timer);
   });
 </script>

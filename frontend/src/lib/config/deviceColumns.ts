@@ -71,7 +71,12 @@ export const IFACE_COLUMNS: IfaceColumn[] = [
     key: 'status',
     label: 'Estado',
     render: (row) => upDown(row.ifOperStatus),
-    tone: (row) => (row.ifOperStatus === 1 ? 'text-emerald-400' : 'text-red-400')
+    tone: (row) =>
+      row.ifOperStatus === undefined || row.ifOperStatus === null
+        ? 'text-surface-500'
+        : row.ifOperStatus === 1
+          ? 'text-emerald-400'
+          : 'text-red-400'
   },
   {
     key: 'admin',
