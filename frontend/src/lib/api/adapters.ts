@@ -217,12 +217,27 @@ export function adaptMikrotikMetrics(payload: unknown, base: MikrotikInfo[]): Mi
     };
     return {
       ...fallback,
-      cpuPct: number(pick(item, ['cpu_pct', 'cpu', 'cpu_usage', 'cpu_usage_pct']), fallback.cpuPct ?? 0),
-      memoryPct: number(pick(item, ['memory_pct', 'mem_pct', 'memory', 'mem_usage']), fallback.memoryPct ?? 0),
+      status:
+        pick(item, ['online', 'status']) !== undefined
+          ? toHealth(pick(item, ['online', 'status']))
+          : fallback.status,
+      cpuPct: number(pick(item, ['cpu_pct', 'cpu_load', 'cpu', 'cpu_usage', 'cpu_usage_pct']), fallback.cpuPct ?? 0),
+      memoryPct: number(
+        pick(item, ['memory_pct', 'memory_percent', 'mem_pct', 'memory', 'mem_usage']),
+        fallback.memoryPct ?? 0
+      ),
       tempC: number(pick(item, ['temperature', 'temp_c', 'temp']), fallback.tempC ?? 0),
       uptime: text(pick(item, ['uptime', 'uptime_string']), fallback.uptime ?? ''),
+      uptimeHw: number(pick(item, ['uptime_hw']), fallback.uptimeHw ?? 0),
+      uptimeNet: number(pick(item, ['uptime_net']), fallback.uptimeNet ?? 0),
       rxBps: number(pick(item, ['rx_bps', 'rx']), fallback.rxBps ?? 0),
-      txBps: number(pick(item, ['tx_bps', 'tx']), fallback.txBps ?? 0)
+      txBps: number(pick(item, ['tx_bps', 'tx']), fallback.txBps ?? 0),
+      firmware: text(pick(item, ['firmware']), fallback.firmware ?? ''),
+      serial: text(pick(item, ['serial']), fallback.serial ?? ''),
+      sysDescr: text(pick(item, ['sys_descr', 'sysDescr']), fallback.sysDescr ?? ''),
+      pppoeOnline: number(pick(item, ['pppoe_online']), fallback.pppoeOnline ?? 0),
+      pppoeTotal: number(pick(item, ['pppoe_total']), fallback.pppoeTotal ?? 0),
+      time: text(pick(item, ['time']), fallback.time ?? '')
     };
   });
 }

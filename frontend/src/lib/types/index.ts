@@ -30,6 +30,14 @@ export interface MikrotikInfo extends DeviceRef {
   lossPct?: number;
   rxBps?: number;
   txBps?: number;
+  firmware?: string;
+  serial?: string;
+  sysDescr?: string;
+  pppoeOnline?: number;
+  pppoeTotal?: number;
+  uptimeHw?: number;
+  uptimeNet?: number;
+  time?: string;
 }
 
 export interface OltInfo extends DeviceRef {
