@@ -1,6 +1,7 @@
 /** Consultas bajo demanda para los modales de detalle, con caché corta por equipo. */
 import { apiFetch } from './client';
 import { rowsOf } from './adapters';
+import { TRAFFIC_RANGES } from '$lib/config/trafficRanges';
 
 export type DeviceRow = Record<string, unknown>;
 
@@ -70,6 +71,68 @@ export async function fetchOltDetails(
 
 function rows(payload: unknown): DeviceRow[] {
   return rowsOf(payload);
+}
+
+export interface TrafficContext {
+  deviceType: 'mikrotik' | 'olt';
+  deviceIp: string;
+  deviceName: string;
+  interfaceName: string;
+  interfaceIndex?: string;
+}
+
+export interface InterfaceTraffic {
+  points: DeviceRow[];
+  daily: DeviceRow[];
+}
+
+export interface LiveTraffic {
+  rx_bps: number;
+  tx_bps: number;
+  ok: boolean;
+  error?: string;
+}
+
+/** Histórico y consumo diario de una interfaz para el rango elegido. */
+export async function fetchInterfaceTraffic(
+  ctx: TrafficContext,
+  rangeKey: string,
+  signal?: AbortSignal
+): Promise<InterfaceTraffic> {
+  const params = new URLSearchParams({
+    device_type: ctx.deviceType,
+    device_ip: ctx.deviceIp,
+    device_name: ctx.deviceName,
+    interface_name: ctx.interfaceName,
+    range_key: TRAFFIC_RANGES[rangeKey] ? rangeKey : '1sem'
+  });
+  if (ctx.interfaceIndex) params.set('interface_index', ctx.interfaceIndex);
+  const payload = await apiFetch<{ points?: unknown[]; daily?: unknown[] }>(
+    `/api/v1/traffic/history?${params.toString()}`,
+    { signal, timeoutMs: 20_000 }
+  );
+  return {
+    points: Array.isArray(payload.points) ? (payload.points as DeviceRow[]) : [],
+    daily: Array.isArray(payload.daily) ? (payload.daily as DeviceRow[]) : []
+  };
+}
+
+/** Lectura SNMP instantánea; se llama cada 5 s mientras el modal está abierto. */
+export async function fetchLiveTraffic(
+  ctx: TrafficContext,
+  signal?: AbortSignal
+): Promise<LiveTraffic> {
+  const params = new URLSearchParams({
+    device_type: ctx.deviceType,
+    device_ip: ctx.deviceIp,
+    interface_name: ctx.interfaceName
+  });
+  if (ctx.interfaceIndex) params.set('interface_index', ctx.interfaceIndex);
+  const payload = await apiFetch<LiveTraffic>(`/api/v1/traffic/live?${params.toString()}`, {
+    signal,
+    timeoutMs: 12_000
+  });
+  return payload;
 }
 
 /** Interfaces SNMP del equipo; se filtra por IP cuando el inventario comparte nombre. */

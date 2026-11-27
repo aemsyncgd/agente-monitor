@@ -2,7 +2,13 @@
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import type { OltInfo } from '$lib/types';
   import DeviceDetailModal from './DeviceDetailModal.svelte';
-  import { fetchOltDetails, deviceDetailsWarning, type DeviceRow } from '$lib/api/deviceDetails';
+  import InterfaceTrafficModal from './InterfaceTrafficModal.svelte';
+  import {
+    fetchOltDetails,
+    deviceDetailsWarning,
+    type DeviceRow,
+    type TrafficContext
+  } from '$lib/api/deviceDetails';
   import { groupPons, ponUp, type PonGroup } from '$lib/utils/olt';
   import { formatBps, formatClock, formatNum, formatUptime } from '$lib/utils/format';
 
@@ -25,6 +31,7 @@
   let search = '';
   let expanded: Record<string, boolean> = {};
   let loading = true;
+  let trafficCtx: TrafficContext | null = null;
   let controller: AbortController | null = null;
 
   $: groups = groupPons(interfaces, power, clients, search);
@@ -63,12 +70,19 @@
 
   function openTraffic(interfaceName: string, interfaceIndex?: string): void {
     if (!interfaceName) return;
-    dispatch('traffic', {
+    trafficCtx = {
       deviceType: 'olt',
       deviceIp: olt.ip ?? '',
       deviceName: olt.name,
       interfaceName,
       ...(interfaceIndex ? { interfaceIndex } : {})
+    };
+    dispatch('traffic', {
+      deviceType: 'olt',
+      deviceIp: trafficCtx.deviceIp,
+      deviceName: trafficCtx.deviceName,
+      interfaceName: trafficCtx.interfaceName,
+      ...(trafficCtx.interfaceIndex ? { interfaceIndex: trafficCtx.interfaceIndex } : {})
     });
   }
 
@@ -210,3 +224,7 @@
   </section>
   <p class="mt-2 text-[10px] text-surface-500">{formatNum(clients.length)} clientes en la ubicación más reciente.</p>
 </DeviceDetailModal>
+
+{#if trafficCtx}
+  <InterfaceTrafficModal ctx={trafficCtx} on:close={() => (trafficCtx = null)} />
+{/if}

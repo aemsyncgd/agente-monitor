@@ -25,6 +25,7 @@ const stripTypeImports = (text) =>
 
 const series = stripTypeImports(sourceOf('../src/lib/utils/series.ts'));
 const format = stripTypeImports(sourceOf('../src/lib/utils/format.ts'));
+const ranges = stripTypeImports(sourceOf('../src/lib/config/trafficRanges.ts'));
 
 const checks = [
   'const groups = [',
@@ -57,11 +58,14 @@ const checks = [
   "check('hueco es null, nunca 0', rows.data[1].s0 === null && rows.data[0].s1 === null);",
   "check('formatBps en Gbps', formatBps(1.2e9) === '1.2 Gbps');",
   'check("toGbps", toGbps(5e8) === 0.5);',
+  'check("toGbps(0)", toGbps(0) === 0);',
+  'check("rango 1sem", TRAFFIC_RANGES["1sem"].hours === 168 && TRAFFIC_RANGES["1sem"].every === "2m");',
+  'check("rango 1d", TRAFFIC_RANGES["1d"].hours === 24 && TRAFFIC_RANGES["1d"].every === "30s");',
   'if (failures.length) { console.error(failures.join(", ")); process.exit(1); }',
   "console.log('Series de tráfico OK');"
 ].join('\n');
 
-writeFileSync(target, `${adapters}\n${series}\n${format}\n${checks}\n`);
+writeFileSync(target, `${adapters}\n${series}\n${format}\n${ranges}\n${checks}\n`);
 try {
   process.stdout.write(execFileSync(process.execPath, ['--experimental-strip-types', target], { encoding: 'utf8' }));
 } catch (error) {

@@ -2,6 +2,8 @@
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import type { MikrotikInfo } from '$lib/types';
   import DeviceDetailModal from './DeviceDetailModal.svelte';
+  import InterfaceTrafficModal from './InterfaceTrafficModal.svelte';
+  import type { TrafficContext } from '$lib/api/deviceDetails';
   import {
     DEFAULT_IFACE_COLUMNS,
     IFACE_COLUMNS,
@@ -30,6 +32,7 @@
   let selectedColumns: string[] = [...DEFAULT_IFACE_COLUMNS];
   let loading = true;
   let search = '';
+  let trafficCtx: TrafficContext | null = null;
   let controller: AbortController | null = null;
 
   $: columns = visibleIfaceColumns(selectedColumns);
@@ -76,12 +79,19 @@
     const interfaceName = String(row.interface_name ?? row.name ?? '');
     if (!interfaceName) return;
     const interfaceIndex = row.interface_index === undefined ? undefined : String(row.interface_index);
-    dispatch('traffic', {
+    trafficCtx = {
       deviceType: 'mikrotik',
       deviceIp: device.ip ?? '',
       deviceName: device.name,
       interfaceName,
       ...(interfaceIndex ? { interfaceIndex } : {})
+    };
+    dispatch('traffic', {
+      deviceType: 'mikrotik',
+      deviceIp: trafficCtx.deviceIp,
+      deviceName: trafficCtx.deviceName,
+      interfaceName: trafficCtx.interfaceName,
+      ...(trafficCtx.interfaceIndex ? { interfaceIndex: trafficCtx.interfaceIndex } : {})
     });
   }
 </script>
@@ -181,3 +191,7 @@
     RX/TX totales son bytes acumulados desde el reinicio; las tasas son bits por segundo. {formatNum(interfaces.length)} filas.
   </p>
 </DeviceDetailModal>
+
+{#if trafficCtx}
+  <InterfaceTrafficModal ctx={trafficCtx} on:close={() => (trafficCtx = null)} />
+{/if}
