@@ -383,14 +383,14 @@ export function trafficSeriesFromHistories(groups: TrafficGroup[]): SeriesInfo[]
   const total = new Map<number, number>();
   const rx = new Map<number, number>();
   const tx = new Map<number, number>();
-  const perGroup = new Map<string, Map<number, number>>();
+  const perGroup = new Map<string, { rx: Map<number, number>; tx: Map<number, number> }>();
   const add = (target: Map<number, number>, time: number, value: number): void => {
     if (!Number.isFinite(time) || !Number.isFinite(value)) return;
     target.set(time, (target.get(time) ?? 0) + value);
   };
 
   for (const group of groups) {
-    const local = perGroup.get(group.label) ?? new Map<number, number>();
+    const local = perGroup.get(group.label) ?? { rx: new Map<number, number>(), tx: new Map<number, number>() };
     perGroup.set(group.label, local);
     for (const raw of group.rows) {
       const item = row(raw);
@@ -400,7 +400,8 @@ export function trafficSeriesFromHistories(groups: TrafficGroup[]): SeriesInfo[]
       add(rx, time, inbound);
       add(tx, time, outbound);
       add(total, time, inbound + outbound);
-      add(local, time, inbound + outbound);
+      add(local.rx, time, inbound);
+      add(local.tx, time, outbound);
     }
   }
 
@@ -418,11 +419,18 @@ export function trafficSeriesFromHistories(groups: TrafficGroup[]): SeriesInfo[]
   for (const group of groups) {
     const local = perGroup.get(group.label);
     if (!local) continue;
+    const baseId = trafficSeriesId(group.label);
     definitions.push({
-      id: trafficSeriesId(group.label),
+      id: `${baseId}-rx`,
       label: group.label,
       unit: 'Gbps',
-      points: points(local).map((point) => ({ time: point.time, value: point.value / 1e9 }))
+      points: points(local.rx).map((point) => ({ time: point.time, value: point.value / 1e9 }))
+    });
+    definitions.push({
+      id: `${baseId}-tx`,
+      label: `${group.label} (Tx)`,
+      unit: 'Gbps',
+      points: points(local.tx).map((point) => ({ time: point.time, value: point.value / 1e9 }))
     });
   }
   return definitions.filter((series) => series.points.length > 1);

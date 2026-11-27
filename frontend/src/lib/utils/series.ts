@@ -14,6 +14,11 @@ export interface SeriesRows {
 
 const palette = ['#60a5fa', '#34d399', '#fbbf24', '#a78bfa', '#f87171', '#22d3ee'];
 
+/** Color estable por posición de serie, compartido con las leyendas personalizadas. */
+export function chartColor(index: number): string {
+  return palette[index % palette.length];
+}
+
 /** Acepta marcas en segundos (backend) o milisegundos (demo/legacy). */
 const chartDate = (time: number): Date => new Date(Math.abs(time) > 1e12 ? time : time * 1000);
 
@@ -43,7 +48,7 @@ export function buildSeriesRows(series: SeriesInfo[]): SeriesRows {
   const chartSeries = active.map((item, index) => ({
     key: `s${index}`,
     label: item.label,
-    color: palette[index % palette.length]
+    color: chartColor(index)
   }));
 
   return { data, chartSeries };

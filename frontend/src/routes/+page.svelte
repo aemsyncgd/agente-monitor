@@ -6,10 +6,24 @@
   import DeviceGrid from '$lib/components/dashboard/DeviceGrid.svelte';
   import EmptyState from '$lib/components/ui/EmptyState.svelte';
   import { snapshot } from '$lib/stores/snapshot';
+  import { chartColor } from '$lib/utils/series';
+  import { formatBps } from '$lib/utils/format';
 
-  $: chartSeries = $snapshot.series.filter((series) => series.id.startsWith('traffic:'));
+  $: trafficSeries = $snapshot.series.filter((series) => series.id.startsWith('traffic:'));
+  $: chartSeries = trafficSeries.filter((series) => series.id.endsWith('-rx'));
   $: latencySeries = $snapshot.series.filter((series) => series.id === 'latency');
   $: latencyNow = latencySeries[0]?.points.at(-1)?.value;
+  $: legendRows = chartSeries.map((rx, index) => {
+    const tx = trafficSeries.find((series) => series.id === rx.id.replace(/-rx$/, '-tx'));
+    const rxNow = rx.points.at(-1)?.value;
+    const txNow = tx?.points.at(-1)?.value;
+    return {
+      label: rx.label,
+      color: chartColor(index),
+      rx: rxNow === undefined ? '—' : formatBps(rxNow * 1e9),
+      tx: txNow === undefined ? '—' : formatBps(txNow * 1e9)
+    };
+  });
 </script>
 
 <svelte:head><title>Resumen · Agente Monitor</title></svelte:head>
@@ -31,7 +45,30 @@
         {/if}
       </div>
       {#if chartSeries.length}
-        <TrendChart series={chartSeries} height={250} />
+        <TrendChart series={chartSeries} height={250} showLegend={false} />
+        <table class="mt-3 w-full text-left text-[11px]" aria-label="Tráfico por interfaz">
+          <thead class="text-[10px] uppercase tracking-wide text-surface-500">
+            <tr class="border-b border-white/10">
+              <th class="px-2 py-1.5 font-medium">Interfaz</th>
+              <th class="px-2 py-1.5 text-right font-medium">RX</th>
+              <th class="px-2 py-1.5 text-right font-medium">TX</th>
+            </tr>
+          </thead>
+          <tbody>
+            {#each legendRows as row (row.label)}
+              <tr class="border-b border-white/5">
+                <td class="px-2 py-1.5 text-surface-300">
+                  <span
+                    class="mr-1.5 inline-block h-2 w-2 rounded-full align-middle"
+                    style="background-color: {row.color}"
+                  ></span>{row.label}
+                </td>
+                <td class="tabular px-2 py-1.5 text-right text-cyan-300">{row.rx}</td>
+                <td class="tabular px-2 py-1.5 text-right text-fuchsia-300">{row.tx}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
       {:else}
         <EmptyState title="Sin series" detail="El backend aún no entregó el histórico de esas interfaces." />
       {/if}

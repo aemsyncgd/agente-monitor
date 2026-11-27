@@ -7,6 +7,7 @@
   export let series: SeriesInfo[] = [];
   export let height = 240;
   export let compact = false;
+  export let showLegend = true;
 
   $: rows = buildSeriesRows(series);
   $: data = rows.data;
@@ -19,11 +20,12 @@
       {data}
       x="date"
       series={chartSeries}
-      padding={defaultChartPadding({ right: 12, top: 8 })}
+      seriesLayout="overlap"
+      padding={defaultChartPadding({ right: 12, top: 8, bottom: 16 })}
       {height}
       axis={!compact}
       grid={!compact}
-      legend={!compact}
+      legend={!compact && showLegend}
     />
   </div>
 {:else}

@@ -26,6 +26,13 @@ const stripTypeImports = (text) =>
 const series = stripTypeImports(sourceOf('../src/lib/utils/series.ts'));
 const format = stripTypeImports(sourceOf('../src/lib/utils/format.ts'));
 const ranges = stripTypeImports(sourceOf('../src/lib/config/trafficRanges.ts'));
+const trendChart = sourceOf('../src/lib/components/ui/TrendChart.svelte');
+
+if (!trendChart.includes('seriesLayout="overlap"')) {
+  console.error('FAIL TrendChart sin seriesLayout="overlap": LayerChart apila las series y oculta la menor');
+  process.exit(1);
+}
+console.log('PASS TrendChart sin apilado de series');
 
 const checks = [
   'const groups = [',
@@ -40,15 +47,19 @@ const checks = [
   '];',
   'const out = trafficSeriesFromHistories(groups);',
   'const agg = out.find((s) => s.id === "traffic");',
-  'const wan = out.find((s) => s.id === "traffic:wan-besser");',
-  'const tec = out.find((s) => s.id === "traffic:vlan251_tecnoven");',
+  'const wanRx = out.find((s) => s.id === "traffic:wan-besser-rx");',
+  'const wanTx = out.find((s) => s.id === "traffic:wan-besser-tx");',
+  'const tecRx = out.find((s) => s.id === "traffic:vlan251_tecnoven-rx");',
+  'const tecTx = out.find((s) => s.id === "traffic:vlan251_tecnoven-tx");',
   'const failures = [];',
   "function check(name, ok) { console.log((ok ? 'PASS ' : 'FAIL ') + name); if (!ok) failures.push(name); }",
   "check('serie agregada sigue en bps', !!agg && agg.unit === 'bps' && agg.points[0].value === 1.1e9);",
-  "check('WAN BESSER separada en Gbps', !!wan && wan.unit === 'Gbps' && wan.points[0].value === 0.8);",
-  "check('TECNOVEN separada en Gbps', !!tec && tec.unit === 'Gbps' && tec.points[0].value === 0.3);",
+  "check('WAN BESSER RX en Gbps', !!wanRx && wanRx.unit === 'Gbps' && wanRx.points[0].value === 0.6);",
+  "check('WAN BESSER TX en Gbps', !!wanTx && wanTx.unit === 'Gbps' && wanTx.points[0].value === 0.2);",
+  "check('TECNOVEN RX en Gbps', !!tecRx && tecRx.unit === 'Gbps' && tecRx.points[0].value === 0.2);",
+  "check('TECNOVEN TX en Gbps', !!tecTx && tecTx.unit === 'Gbps' && tecTx.points[0].value === 0.1);",
   'const partial = trafficSeriesFromHistories([groups[0], { label: "Vacía", name: "none", rows: [] }]);',
-  "check('grupo vacío no borra la serie buena', partial.some((s) => s.id === 'traffic:wan-besser'));",
+  "check('grupo vacío no borra la serie buena', partial.some((s) => s.id === 'traffic:wan-besser-rx'));",
   'const rows = buildSeriesRows([',
   '  { id: "a", label: "A", unit: "Gbps", points: [{ time: 1, value: 0.8 }, { time: 3, value: 0.9 }] },',
   '  { id: "b", label: "B", unit: "Gbps", points: [{ time: 2, value: 0.3 }] }',
