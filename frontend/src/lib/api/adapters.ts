@@ -11,6 +11,7 @@ import type {
   Health,
   LegacyTvConfig,
   MikrotikInfo,
+  NodeInfo,
   OnuInfo,
   OltInfo,
   PingTarget,
@@ -78,12 +79,36 @@ export function toEpochSeconds(value: unknown, fallback = Date.now() / 1000): nu
 
 export const slug = (value: string): string => value.toLowerCase().replace(/[^a-z0-9]+/g, '-');
 
-function rowsOf(payload: unknown): Row[] {
+export function rowsOf(payload: unknown): Row[] {
   if (Array.isArray(payload)) return payload.map(row);
   const bag = row(payload);
   const candidates = bag.data ?? bag.targets ?? bag.rows ?? bag.items;
   if (Array.isArray(candidates)) return candidates.map(row);
   return [];
+}
+
+export function adaptNodes(payload: unknown): NodeInfo[] {
+  return rowsOf(payload)
+    .filter((item) => text(pick(item, ['name', 'hostname'])).length > 0)
+    .map((item) => {
+      const olts = Array.isArray(item.olts)
+        ? (item.olts as unknown[])
+            .map(row)
+            .map((olt) => ({
+              hostname: text(pick(olt, ['hostname', 'name', 'ip'])),
+              ip: text(pick(olt, ['ip', 'olt_ip']))
+            }))
+        : [];
+      return {
+        name: text(pick(item, ['name', 'hostname'])),
+        description: text(pick(item, ['description', 'desc'])),
+        status: toHealth(pick(item, ['status', 'estado'], 'unknown')),
+        intervalSeconds: number(pick(item, ['interval_seconds', 'intervalSeconds']), 0),
+        mikrotikCount: number(pick(item, ['mikrotik_count', 'mikrotikCount']), 0),
+        oltCount: number(pick(item, ['olt_count', 'oltCount']), 0),
+        olts
+      };
+    });
 }
 
 function isCanonical(value: unknown, kind?: string): boolean {

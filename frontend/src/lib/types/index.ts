@@ -43,6 +43,17 @@ export interface OltInfo extends DeviceRef {
   opticalWarnings?: number;
 }
 
+/** Tarjeta de nodo del inventario real (/api/nodes/). */
+export interface NodeInfo {
+  name: string;
+  description: string;
+  status: Health;
+  intervalSeconds: number;
+  mikrotikCount: number;
+  oltCount: number;
+  olts: Array<{ hostname: string; ip: string }>;
+}
+
 export interface LinkInfo {
   id: string;
   name: string;

@@ -13,6 +13,7 @@ import {
   adaptSeriesHistory,
   appendDiscoveredDevices,
   mergeConfig,
+  adaptNodes,
   toLegacyTvConfig,
   slug,
   trafficSeriesFromHistories,
@@ -33,6 +34,7 @@ import type {
   DeviceRef,
   LinkInfo,
   MikrotikInfo,
+  NodeInfo,
   PingTarget,
   SeriesInfo,
   SummaryInfo,
@@ -167,6 +169,12 @@ async function fetchTrafficSeries(
   const series = trafficSeriesFromHistories(groups);
   if (series.length) trafficCache = { at: Date.now(), series };
   return { series, warnings };
+}
+
+/** Inventario de nodos real para la página /nodes. */
+export async function fetchNodes(signal?: AbortSignal): Promise<NodeInfo[]> {
+  const payload = await apiFetch<unknown>('/api/nodes/', { signal, timeoutMs: 12_000 });
+  return adaptNodes(payload);
 }
 
 /** Una sola pasada de refresco para todas las vistas (bajo consumo en TV). */

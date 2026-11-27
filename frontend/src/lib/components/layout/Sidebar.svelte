@@ -14,6 +14,22 @@
   export let onClose: () => void = () => {};
 
   let expanded: Record<string, boolean> = { nodes: true, tv: false };
+  let flyout: string | null = null;
+  let flyoutTop = 0;
+
+  function groupHref(entry: { href?: string; children: NavItem[] }): string {
+    return entry.href ?? entry.children[0]?.href ?? '/';
+  }
+
+  function openFlyout(entryId: string, event: MouseEvent): void {
+    if (!collapsed) return;
+    flyoutTop = (event.currentTarget as HTMLElement).getBoundingClientRect().top;
+    flyout = entryId;
+  }
+
+  function closeFlyout(): void {
+    flyout = null;
+  }
 
   onMount(() => {
     if (browser) collapsed = localStorage.getItem('monitor.sidebar.collapsed') === '1';
@@ -81,14 +97,17 @@
   <nav class="flex-1 space-y-1 overflow-y-auto px-3 py-4" aria-label="Secciones del dashboard">
     {#each navigation as entry}
       {#if isGroup(entry)}
-        <div>
-          <button
-            type="button"
-            class="group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm transition {entry.children.some((child) => active(child.href))
+        <div role="presentation" on:mouseenter={(event) => openFlyout(entry.id, event)} on:mouseleave={closeFlyout}>
+          <a
+            href={target(groupHref(entry))}
+            class="group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm transition {entry.children.some((child) => active(child.href)) || active(groupHref(entry))
               ? 'bg-sky-400/10 text-white'
               : 'text-slate-400 hover:bg-white/5 hover:text-slate-100'}"
             title={collapsed ? entry.label : ''}
-            on:click={() => (expanded[entry.id] = !expanded[entry.id])}
+            on:click={() => {
+              if (!collapsed) expanded[entry.id] = !expanded[entry.id];
+              navigate();
+            }}
           >
             <span class="shrink-0 text-slate-500 group-hover:text-sky-300"><NavIcon name={entry.icon} /></span>
             {#if !collapsed}
@@ -101,7 +120,7 @@
                 stroke-width="2"
               ><path d="M9 5l7 7-7 7" /></svg>
             {/if}
-          </button>
+          </a>
 
           {#if expanded[entry.id] && !collapsed}
             <div class="ml-5 mt-1 space-y-1 border-l border-white/10 pl-3">
@@ -110,7 +129,7 @@
                 <a
                   href={target(child.href)}
                   on:click={navigate}
-                  title={locked ? 'Introduce la API key para acceder' : child.label}
+                  title={child.label}
                   class="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] transition {active(child.href)
                     ? 'bg-white/10 text-white'
                     : locked
@@ -124,13 +143,37 @@
               {/each}
             </div>
           {/if}
+
+          {#if collapsed && flyout === entry.id}
+            <div
+              class="fixed left-[76px] z-[60] w-52 rounded-xl border border-white/10 bg-[#0d1424]/98 p-2 shadow-2xl backdrop-blur-xl"
+              style="top: {flyoutTop}px"
+              role="menu"
+              aria-label="{entry.label} · submenú"
+            >
+              {#each entry.children as child}
+                <a
+                  href={target(child.href)}
+                  role="menuitem"
+                  class="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] text-slate-300 transition hover:bg-white/10 hover:text-white"
+                  on:click={() => {
+                    closeFlyout();
+                    navigate();
+                  }}
+                >
+                  <span class="shrink-0"><NavIcon name={child.icon} size={15} /></span>
+                  <span class="truncate">{child.label}</span>
+                </a>
+              {/each}
+            </div>
+          {/if}
         </div>
       {:else}
         {@const locked = !allowed(entry.href)}
         <a
           href={target(entry.href)}
           on:click={navigate}
-          title={collapsed ? entry.label : locked ? 'Introduce la API key para acceder' : ''}
+          title={collapsed ? entry.label : ''}
           class="group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition {active(entry.href)
             ? 'bg-gradient-to-r from-sky-400/15 to-transparent text-white shadow-[inset_2px_0_0_0_#38bdf8]'
             : locked
@@ -155,14 +198,6 @@
   </nav>
 
   <div class="space-y-2 border-t border-white/5 p-2">
-    {#if !$auth.session.authenticated && !collapsed}
-      <a
-        class="flex items-center justify-center gap-2 rounded-xl border border-sky-400/25 bg-sky-400/10 px-2 py-2 text-xs font-medium text-sky-200 transition hover:bg-sky-400/20"
-        href={`${base}/login?next=${encodeURIComponent(localPath($page.url.pathname))}`}
-      >
-        Conectar con API key
-      </a>
-    {/if}
     <button
       type="button"
       class="flex w-full items-center justify-center gap-2 rounded-xl px-2 py-2 text-xs text-slate-500 transition hover:bg-white/5 hover:text-slate-200"

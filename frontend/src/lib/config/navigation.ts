@@ -36,6 +36,8 @@ export interface NavGroup {
   id: string;
   label: string;
   icon: IconName;
+  /** Destino propio del grupo; el icono colapsado navega aquí. */
+  href?: string;
   children: NavItem[];
 }
 
@@ -47,6 +49,7 @@ export const navigation: NavEntry[] = [
     id: 'nodes',
     label: 'Nodos',
     icon: 'server',
+    href: '/nodes',
     children: [
       { id: 'mikrotik', label: 'MikroTik', href: '/nodes/mikrotik', icon: 'router' },
       { id: 'olt', label: 'OLTs', href: '/nodes/olt', icon: 'olt' }
@@ -62,6 +65,7 @@ export const navigation: NavEntry[] = [
     id: 'tv',
     label: 'Pantallas TV',
     icon: 'tv',
+    href: '/tv/backbone',
     children: [
       { id: 'tv-backbone', label: 'TV Backbone', href: '/tv/backbone', icon: 'tv' },
       { id: 'tv-olts', label: 'TV OLTs', href: '/tv/olts', icon: 'tv' }
