@@ -4,14 +4,15 @@
   import DeviceTable from '$lib/components/devices/DeviceTable.svelte';
   import DeviceFormModal from '$lib/components/devices/DeviceFormModal.svelte';
   import NodeFormModal from '$lib/components/devices/NodeFormModal.svelte';
+  import NetworkMap from '$lib/components/devices/NetworkMap.svelte';
   import {
     deleteManagedDevice,
     deleteNodeRecord,
     fetchManagedInventory
   } from '$lib/api/deviceAdmin';
   import { fetchNodes } from '$lib/api/endpoints';
-  import { filterManagedDevices, resolveDeviceStatus } from '$lib/devices/topology';
-  import { refreshNow } from '$lib/stores/snapshot';
+  import { buildMapSelection, buildTopology, filterManagedDevices, resolveDeviceStatus } from '$lib/devices/topology';
+  import { refreshNow, snapshot } from '$lib/stores/snapshot';
   import { toast } from '$lib/stores/ui';
   import type { ManagedDevice, ManagedInventory, ManagedKind, NodeInfo } from '$lib/types';
 
@@ -27,6 +28,7 @@
   let editingDevice: ManagedDevice | null = null;
   let nodeModal = false;
   let editingNode: NodeInfo | null = null;
+  let selectedId: string | null = null;
   let controller: AbortController | null = null;
 
   onMount(() => {
@@ -113,6 +115,14 @@
     const state = resolveDeviceStatus(device, device.pingOk);
     return state === 'online' || state === 'ping';
   }).length;
+  $: topology = buildTopology(allDevices);
+  $: selection = selectedId ? buildMapSelection(topology, selectedId, $snapshot) : null;
+  $: selectedNode = selection ? topology.nodesMap[selection.node.id] : null;
+  $: mapCounts = {
+    online: topology.nodes.filter((node) => node.status === 'online').length,
+    ping: topology.nodes.filter((node) => node.status === 'ping').length,
+    down: topology.nodes.filter((node) => node.status === 'down').length
+  };
 </script>
 
 <svelte:head><title>Dispositivos · Agente Monitor</title></svelte:head>
@@ -167,9 +177,19 @@
 
   <div class="p-4">
     {#if view === 'map'}
-      <div class="rounded-lg border border-dashed border-surface-700 bg-surface-850/40 p-6 text-center text-sm text-surface-400">
-        Mapa topológico · arrastrá los equipos, scroll para zoom y doble clic en el fondo para limpiar.
+      <div class="mb-3 flex flex-wrap items-center gap-2 text-[11px]">
+        <span class="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-emerald-300">Online {mapCounts.online}</span>
+        <span class="rounded border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-amber-300">Ping {mapCounts.ping}</span>
+        <span class="rounded border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-rose-300">Caídos {mapCounts.down}</span>
+        <span class="text-surface-500">Seleccionado: {selectedNode?.label ?? '—'}</span>
       </div>
+      <NetworkMap
+        {topology}
+        {selection}
+        {query}
+        onSelect={(id) => (selectedId = id)}
+        onClear={() => (selectedId = null)}
+      />
     {:else if view === 'list'}
       {#if loading}
         <p class="py-8 text-center text-sm text-surface-400">Cargando inventario…</p>

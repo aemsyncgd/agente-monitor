@@ -65,13 +65,18 @@ const tableSrc = uiSource('../src/lib/components/devices/DeviceTable.svelte');
 const formSrc = uiSource('../src/lib/components/devices/DeviceFormModal.svelte');
 const nodeModalSrc = uiSource('../src/lib/components/devices/NodeFormModal.svelte');
 const pageSrc = uiSource('../src/routes/devices/+page.svelte');
+const mapSrc = uiSource('../src/lib/components/devices/NetworkMap.svelte');
 
 const uiChecks = [
   `check('tabla con acciones', ${/Editar/.test(tableSrc) && /Eliminar/.test(tableSrc)})`,
   `check('modal con test', ${/testDeviceConnection/.test(formSrc) && /STATUS PARCIAL/.test(formSrc)})`,
   `check('ip bloqueada al editar', ${/disabled=\{Boolean\(device\)\}/.test(formSrc)})`,
   `check('modal de nodo', ${/interval_seconds/.test(nodeModalSrc)})`,
-  `check('pestañas', ${/deviceView|view === 'map'|view === 'list'/.test(pageSrc)})`
+  `check('pestañas', ${/deviceView|view === 'map'|view === 'list'/.test(pageSrc)})`,
+  `check('mapa svg', ${/<svg/.test(mapSrc) && /marker-end/.test(mapSrc)})`,
+  `check('arrastre y zoom', ${/pointerdown/.test(mapSrc) && /on:wheel/.test(mapSrc)})`,
+  `check('doble clic limpia', ${/dblclick/.test(mapSrc) && /onClear/.test(mapSrc)})`,
+  `check('panel de impacto', ${/impactText/.test(mapSrc) && /Ver dispositivos afectados/.test(mapSrc)})`
 ].join('\n');
 
 writeFileSync(
