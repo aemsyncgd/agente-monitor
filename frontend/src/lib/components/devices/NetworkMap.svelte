@@ -16,6 +16,15 @@
 
   $: layout = layoutTopology(topology);
   $: positions = { ...layout };
+  $: bounds = (() => {
+    const pts = Object.values(layout);
+    if (!pts.length) return { x: -900, y: -900, w: 1800, h: 1100 };
+    const minX = Math.min(...pts.map((point) => point.x)) - 140;
+    const maxX = Math.max(...pts.map((point) => point.x)) + 140;
+    const minY = Math.min(...pts.map((point) => point.y)) - 100;
+    const maxY = Math.max(...pts.map((point) => point.y)) + 130;
+    return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+  })();
   $: if (selection?.node.id) showAffected = selection.showAffected;
   $: route = new Set(selection?.path.map((step) => step.id) ?? []);
   $: term = query.trim().toLowerCase();
@@ -68,7 +77,7 @@
   <div class="panel relative min-w-0 flex-1 overflow-hidden">
     <svg
       class="h-[560px] w-full select-none"
-      viewBox="-900 -900 1800 1100"
+      viewBox="{bounds.x} {bounds.y} {bounds.w} {bounds.h}"
       role="img"
       aria-label="Mapa de red de dispositivos"
       on:pointermove={onPointerMove}
@@ -82,10 +91,10 @@
         </marker>
       </defs>
       <rect
-        x="-900"
-        y="-900"
-        width="1800"
-        height="1100"
+        x={bounds.x}
+        y={bounds.y}
+        width={bounds.w}
+        height={bounds.h}
         fill="transparent"
         role="presentation"
         aria-label="Fondo del mapa: doble clic para limpiar la selección"

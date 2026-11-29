@@ -91,7 +91,11 @@
   }
 
   async function removeNode(node: NodeInfo): Promise<void> {
-    if (!window.confirm(`¿Eliminar el nodo ${node.name}?`)) return;
+    if (
+      !window.confirm(
+        `¿Eliminar el nodo ${node.name}? Se eliminan sus ${node.mikrotikCount} MikroTik y ${node.oltCount} OLT.`
+      )
+    ) return;
     try {
       await deleteNodeRecord(node.name);
       toast('Nodo eliminado', 'success');

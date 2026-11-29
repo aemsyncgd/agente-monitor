@@ -169,7 +169,7 @@ export function filterManagedDevices(
 export function layoutTopology(topology: Topology): Record<string, { x: number; y: number }> {
   const childrenOf: Record<string, string[]> = {};
   for (const edge of topology.edges) {
-    (childrenOf[edge.from] ??= []).push(edge.to);
+    (childrenOf[edge.to] ??= []).push(edge.from);
   }
   const depth: Record<string, number> = { [CORE_ID]: 0 };
   const queue = [CORE_ID];
