@@ -1,6 +1,7 @@
 # tests/test_client_enricher.py
 import json
 import time
+from pathlib import Path
 
 from src.client_enricher import (
     enrich_clients,
@@ -441,22 +442,60 @@ def test_load_rows_por_campos_emite_un_last_por_campo():
     assert '_field"] == "status"' in fluxes[1]
     for f in fluxes:
         assert "|> last()" in f
-        assert "range(start: 1970-01-01T00:00:00Z)" in f
+        # Ventana acotada: `last()` sobre todo el bucket devuelve >1M series
+        # en onu_location y agotaba la memoria del scheduler.
+        assert "range(start: -6h)" in f
         assert '== "routeros_pppoe"' in f
 
 
-def test_load_rows_sin_fields_conserva_full_scan():
+def test_load_rows_usa_ventana_acotada():
     enr = ClientEnricher(_RecordingInflux({}), None,
                          EnrichmentConfig(enabled=True, lookback_hours=6))
     enr._load_rows("onu_location", "onu")
     assert len(enr.influx.fluxes) == 1
     flux = enr.influx.fluxes[0]
-    assert "range(start: 1970-01-01T00:00:00Z)" in flux
+    assert "range(start: -6h)" in flux
+    assert "1970-01-01" not in flux
     assert "|> last()" not in flux
     assert "_field" not in flux
     # La métrica pesada conserva su ventana corta: no se barre todo el bucket.
     enr._load_rows("optical_power", "onu", last_only=True)
     assert "range(start: -6h)" in enr.influx.fluxes[-1]
+
+
+class _StreamingInflux(_FakeInflux):
+    def __init__(self, results_by_measurement):
+        super().__init__(results_by_measurement)
+        self.streams = []
+        self.direct_queries = 0
+
+    def query(self, flux):
+        self.direct_queries += 1
+        return super().query(flux)
+
+    def query_stream(self, flux):
+        self.streams.append(flux)
+        for name, rows in self.results.items():
+            if f'== "{name}"' in flux:
+                yield from rows
+                return
+
+
+def test_load_rows_usa_query_stream_y_no_materializa():
+    influx = _StreamingInflux({"onu_location": [
+        {"measurement": "onu_location", "field": "mac", "value": "aa",
+         "time": 1.0, "olt_name": "OLT-1", "nodo": "N1"},
+        {"measurement": "onu_location", "field": "onu_serial", "value": "S1",
+         "time": 1.0, "olt_name": "OLT-1", "nodo": "N1"},
+    ]})
+    enr = ClientEnricher(influx, None,
+                         EnrichmentConfig(enabled=True, lookback_hours=6))
+
+    rows = enr._load_rows("onu_location", "onu", last_only=True)
+
+    assert len(rows) == 1 and rows[0]["onu_serial"] == "S1"
+    assert influx.streams, "debe usar query_stream"
+    assert influx.direct_queries == 0, "no debe materializar con query()"
 
 
 def test_run_pppoe_y_dhcp_consultan_solo_por_campos():
@@ -803,3 +842,40 @@ def test_mac_compartida_en_olt_only_tampoco_se_publica():
 
 def _field_row(row):
     return (row.get("serial_onu") or "").upper()
+
+
+def test_cruce_por_mac_usa_serial_fisico_y_guarda_declarado():
+    wisp = [_wisp("DOC-1", serial="VIEJO", usuario="aa", nombre="Cliente Uno")]
+    olt = [_olt("aa:bb:cc:dd:ee:01", "FISICO", estado=3,
+                olt="OLT-SISAL-1")]
+    matched, _ = enrich_clients(
+        wisp, olt, [_pppoe("aa", "AA:BB:CC:DD:EE:01")], [])
+    assert matched[0]["coincidencia"] == "mac"
+    assert matched[0]["serial_onu"] == "FISICO"
+    assert matched[0]["serial_wisp_declarado"] == "VIEJO"
+    assert matched[0]["ubicacion_descuadrada"] is True
+
+
+class _FakeLock:
+    def __init__(self, name, directory=None, vistos=None):
+        self.vistos = vistos if vistos is not None else []
+        self.vistos.append((name, Path(directory) if directory else None))
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_estado_compartido_usa_filelock(tmp_path, monkeypatch):
+    from src import client_enricher
+    vistos = []
+    monkeypatch.setattr(
+        client_enricher, "FileLock",
+        lambda name, directory=None: _FakeLock(name, directory, vistos))
+    cfg = EnrichmentConfig(enabled=True,
+                           state_file=str(tmp_path / "state.json"))
+    enr = ClientEnricher(_FakeInflux({}), _FakeWispDoc({}), cfg)
+    enr._save_state({"wisp_serial_lookups": {"X": {"ts": 1, "found": True}}})
+    assert vistos == [("enrichment-state", tmp_path)]

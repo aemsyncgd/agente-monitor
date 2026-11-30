@@ -36,6 +36,7 @@ from typing import Dict, List, Optional
 from dataclasses import dataclass, field
 
 from .config_ia import EnrichmentConfig
+from .instance_lock import FileLock
 from .storage.influx_client import InfluxClient, MetricPoint
 
 logger = logging.getLogger(__name__)
@@ -295,11 +296,16 @@ def _build_matched(client: dict, onu: dict, pppoe: Optional[dict],
     if onu_mac in shared:
         onu_mac = ""
     mac = pppoe_mac or onu_mac
-    return {
+    serial_declarado = _tag(client, "serial_onu").upper()
+    serial_fisico = _field(onu, "onu_serial").upper()
+    usar_fisico = (coincidencia == "mac" and bool(serial_declarado)
+                   and bool(serial_fisico)
+                   and serial_declarado != serial_fisico)
+    row = {
         "documento": _tag(client, "documento"),
         "usuario_pppoe": _tag(client, "usuario_pppoe").lower(),
-        "serial_onu": (_tag(client, "serial_onu").upper()
-                       or _field(onu, "onu_serial").upper()),
+        "serial_onu": (serial_fisico if usar_fisico
+                       else serial_declarado or serial_fisico),
         "mac": mac,
         "olt": _tag(onu, "olt") or _tag(onu, "olt_name"),
         "nodo": _tag(onu, "nodo"),
@@ -330,6 +336,9 @@ def _build_matched(client: dict, onu: dict, pppoe: Optional[dict],
         "pppoe_status": _tag(pppoe, "status") if pppoe else "",
         "clave_pppoe": _field(pppoe, "clave_pppoe") if pppoe else "",
     }
+    if usar_fisico:
+        row["serial_wisp_declarado"] = serial_declarado
+    return row
 
 
 def _build_pending(client: dict, causa: str) -> dict:
@@ -541,24 +550,36 @@ class ClientEnricher:
         return stats
 
 # ----- lectura de fuentes -----
+    def _iter_rows(self, flux: str):
+        """Itera las filas de una consulta sin materializar el resultado.
+
+        `InfluxClient.query()` devuelve una lista con todas las filas; con
+        `last()` sobre todo el bucket eso son cientos de miles de objetos
+        (~8 GB en `onu_location`). `query_stream()` entrega fila a fila y el
+        consumidor agrega sobre la marcha.
+        """
+        stream = getattr(self.influx, "query_stream", None)
+        if callable(stream):
+            yield from stream(flux)
+        else:
+            yield from (self.influx.query(flux) or [])
+
     def _load_rows(self, measurement: str, kind: str,
                    last_only: bool = False,
                    fields: Optional[List[str]] = None) -> List[dict]:
-        # optical_power es la medicion mas pesada del bucket (millones de
-        # puntos; 912MB/7d medidos). Solo se usa como respaldo en
-        # _merge_olt_rows para el estado actual por ONU, asi que last() por
-        # serie basta y evita saturar InfluxDB.
+        # Todas las fuentes se leen con una ventana acotada (`lookback_hours`).
+        # `last()` sobre todo el bucket devuelve una fila por cada combinación
+        # histórica de tags — en `onu_location` son >1M series — y el cliente
+        # las materializaba en memoria (pico >8 GB, OOM-kill del scheduler cada
+        # 15 min). Con la ventana actual (6h) son ~57k filas y el ciclo OLT
+        # (~469s) queda cubierto de sobra.
         #
-        # Si `fields` viene, se emite una consulta `last()` POR CAMPO (rango
-        # acotado + ultimo valor por serie) en lugar del barrido completo
-        # multi-campo. El barrido de `onu_location` sobre -168h materializa
-        # ~10.7M filas en Python (pico real de 7GB que OOM-killed al
-        # scheduler); el mismo patron con 1-2 campos estables (pppoe/dhcp)
-        # solo necesita el ultimo valor por serie, no el historial.
+        # Si `fields` viene, se emite una consulta `last()` POR CAMPO: el
+        # barrido multi-campo de onu_location sobre 168h materializaba ~10.7M
+        # filas; con 1-2 campos estables (pppoe/dhcp) basta el último valor
+        # por serie.
         def _flux(field: Optional[str] = None) -> str:
-            inicio = (f"-{self.config.lookback_hours}h"
-                      if measurement == self.optic_measurement
-                      else INICIO_HISTORICO)
+            inicio = f"-{self.config.lookback_hours}h"
             lines = [
                 f'from(bucket: "{self.influx.bucket}")',
                 f"  |> range(start: {inicio})",
@@ -571,13 +592,13 @@ class ClientEnricher:
             lines.append('  |> yield(name: "enrich")')
             return "\n".join(lines) + "\n"
 
-        if fields:
-            results = []
-            for field in fields:
-                results.extend(self.influx.query(_flux(field)) or [])
-        else:
-            results = self.influx.query(_flux()) or []
-        rows = rows_from_query(results)
+        queries = [_flux(f) for f in fields] if fields else [_flux()]
+
+        def _all_rows():
+            for flux in queries:
+                yield from self._iter_rows(flux)
+
+        rows = rows_from_query(_all_rows())
         return list(rows.values())
 
     # ----- delta-driven: lookup WISP por serial de ONUs OLT -----
@@ -800,24 +821,24 @@ class ClientEnricher:
 
     def _load_usuario_by_serial(self) -> Dict[str, str]:
         """usuario_pppoe histórico por serial desde `clientes_enriquecidos`."""
+        flux = (
+            f'from(bucket: "{self.influx.bucket}")\n'
+            f"  |> range(start: {INICIO_HISTORICO})\n"
+            '  |> filter(fn: (r) => r["_measurement"] == "clientes_enriquecidos")\n'
+            '  |> filter(fn: (r) => r["_field"] == "nombre")\n'
+            "  |> last()\n"
+            '  |> yield(name: "usuarios")\n'
+        )
+        out: Dict[str, str] = {}
         try:
-            results = self.influx.query(
-                f'from(bucket: "{self.influx.bucket}")\n'
-                f"  |> range(start: {INICIO_HISTORICO})\n"
-                '  |> filter(fn: (r) => r["_measurement"] == "clientes_enriquecidos")\n'
-                '  |> filter(fn: (r) => r["_field"] == "nombre")\n'
-                "  |> last()\n"
-                '  |> yield(name: "usuarios")\n'
-            ) or []
+            for r in self._iter_rows(flux):
+                serial = str(r.get("serial_onu") or "").strip().upper()
+                user = str(r.get("usuario_pppoe") or "").strip().lower()
+                if serial and user and serial not in out:
+                    out[serial] = user
         except Exception as e:
             logger.warning(f"Usuarios históricos por serial: {e}")
             return {}
-        out: Dict[str, str] = {}
-        for r in results:
-            serial = str(r.get("serial_onu") or "").strip().upper()
-            user = str(r.get("usuario_pppoe") or "").strip().lower()
-            if serial and user and serial not in out:
-                out[serial] = user
         return out
 
     # ----- catálogo WISP persistido (re-sembrado por ciclo) -----
@@ -828,31 +849,31 @@ class ClientEnricher:
         de `enrich_clients`). Filas del mismo serial se fusionan dando
         prioridad a la más reciente y rellenando campos faltantes.
         """
-        try:
-            results = self.influx.query(
-                f'from(bucket: "{self.influx.bucket}")\n'
-                f"  |> range(start: {INICIO_HISTORICO})\n"
-                '  |> filter(fn: (r) => r["_measurement"] == "wisp_clients")\n'
-                "  |> last()\n"
-                '  |> yield(name: "catalog")\n'
-            ) or []
-        except Exception as e:
-            logger.warning(f"Catálogo WISP: lectura falló ({e}); solo fuente viva")
-            return {}
+        flux = (
+            f'from(bucket: "{self.influx.bucket}")\n'
+            f"  |> range(start: {INICIO_HISTORICO})\n"
+            '  |> filter(fn: (r) => r["_measurement"] == "wisp_clients")\n'
+            "  |> last()\n"
+            '  |> yield(name: "catalog")\n'
+        )
         ts_by_key: Dict[str, float] = {}
         field_ts: Dict[str, Dict[str, float]] = {}
         rows: Dict[str, Dict] = {}
-        for r in results:
-            tags = {k: v for k, v in r.items()
-                    if k not in ("measurement", "field", "value", "time")}
-            key = "|".join(f"{k}={v}" for k, v in sorted(tags.items()))
-            ts = _ts_seconds(r.get("time"))
-            ts_by_key[key] = max(ts_by_key.get(key, 0.0), ts)
-            row = rows.setdefault(key, dict(tags))
-            fname = str(r.get("field", ""))
-            if ts >= field_ts.setdefault(key, {}).get(fname, -1.0):
-                row[fname] = r.get("value")
-                field_ts[key][fname] = ts
+        try:
+            for r in self._iter_rows(flux):
+                tags = {k: v for k, v in r.items()
+                        if k not in ("measurement", "field", "value", "time")}
+                key = "|".join(f"{k}={v}" for k, v in sorted(tags.items()))
+                ts = _ts_seconds(r.get("time"))
+                ts_by_key[key] = max(ts_by_key.get(key, 0.0), ts)
+                row = rows.setdefault(key, dict(tags))
+                fname = str(r.get("field", ""))
+                if ts >= field_ts.setdefault(key, {}).get(fname, -1.0):
+                    row[fname] = r.get("value")
+                    field_ts[key][fname] = ts
+        except Exception as e:
+            logger.warning(f"Catálogo WISP: lectura falló ({e}); solo fuente viva")
+            return {}
 
         catalog: Dict[str, dict] = {}
         for key, row in rows.items():
@@ -887,24 +908,32 @@ class ClientEnricher:
 
     def _load_state(self) -> Dict:
         """Fichero de estado completo (serial + documento + saved_at)."""
-        path = self.config.state_file
-        try:
-            with open(path, "r", encoding="utf-8") as fh:
-                data = json.load(fh)
-            if isinstance(data, dict):
-                return data
-        except (FileNotFoundError, ValueError):
-            pass
+        path = Path(self.config.state_file)
+        lock = FileLock("enrichment-state", directory=path.parent)
+        with lock:
+            if getattr(lock, "_fh", "") is None:
+                logger.warning("Lock de estado no adquirido; lectura fail-open")
+            try:
+                with open(path, "r", encoding="utf-8") as fh:
+                    data = json.load(fh)
+                if isinstance(data, dict):
+                    return data
+            except (FileNotFoundError, ValueError):
+                pass
         return {}
 
     def _save_state(self, state: Dict) -> None:
-        path = self.config.state_file
-        try:
-            state["saved_at"] = time.time()
-            with open(path, "w", encoding="utf-8") as fh:
-                json.dump(state, fh, ensure_ascii=False, indent=2)
-        except OSError as e:
-            logger.warning(f"No se pudo guardar estado WISP en {path}: {e}")
+        path = Path(self.config.state_file)
+        lock = FileLock("enrichment-state", directory=path.parent)
+        with lock:
+            if getattr(lock, "_fh", "") is None:
+                logger.warning("Lock de estado no adquirido; escritura fail-open")
+            try:
+                state["saved_at"] = time.time()
+                with open(path, "w", encoding="utf-8") as fh:
+                    json.dump(state, fh, ensure_ascii=False, indent=2)
+            except OSError as e:
+                logger.warning(f"No se pudo guardar estado WISP en {path}: {e}")
 
     # ----- persistencia -----
     # ----- reasignación de titular (spec §7.7) -----
