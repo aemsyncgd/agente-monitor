@@ -223,9 +223,9 @@ class TestCosteConstante:
             serials={S1: {"serial_onu": S1}, S2: {"serial_onu": S2}},
         )
         svc.find_many([S1, S2])
-        # etapa "ultimo valor optico": una sola consulta para ambos seriales
+        # etapa "ultima observacion fisica": una sola consulta para ambos seriales
         opt = [q for q in influx.by_measurement("optical_power")
-               if 'group(columns: ["onu_serial", "_field"])' in q]
+               if 'r["_field"] =~ /^(status|rx_power|tx_power)$/' in q]
         assert len(opt) == 1
         assert S1 in opt[0] and S2 in opt[0]
 
@@ -719,3 +719,17 @@ class TestResolucionMac:
         por_nombre = svc.find_many(["ELVIS DAVID MOLINA GARBAN"])["results"][0]
         assert por_nombre["found"] is True
         assert por_nombre["ficha"]["serial_onu"] == S2
+
+
+def test_optical_batch_una_sola_fila_por_serial():
+    # Mismo serial en dos OLTs; _optical_by_serials debe devolver
+    # olt_name del punto más reciente, sin mezclar rx_power del otro.
+    rows = [_optical(S1, field="status", value=6, time="2026-11-30T16:12:02+00:00",
+                     olt_name="CIUDAD-ALIANZA-1", rx_power=-25.0),
+            _optical(S1, field="status", value=3, time="2026-11-30T15:42:34+00:00",
+                     olt_name="OLT-NARANJILLOS-2", rx_power=-14.0)]
+    svc, _ = _mk({"optical_power": rows})
+    got = svc._optical_by_serials([S1])
+    assert got[S1]["olt_name"] == "CIUDAD-ALIANZA-1"
+    assert got[S1]["rx_power"] == -25.0
+

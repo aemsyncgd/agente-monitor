@@ -478,3 +478,23 @@ def test_group_analysis_trunca_a_max_group():
                                       for i in range(_MAX_GROUP + 5)])
     assert res["truncado"] is True
     assert res["total"] == _MAX_GROUP
+
+
+def test_optical_multi_olt_no_mezcla_campos():
+    # Dos filas del mismo serial: NARANJILLOS 15:42 Rx -14 status 3,
+    # CIUDAD-ALIANZA 16:12 Rx -25 status 6. Gana la de 16:12.
+    rows = [
+        {"measurement": "optical_power", "onu_serial": "VSOL00A6971D",
+         "field": "status", "value": 3, "time": "2026-11-30T15:42:34+00:00",
+         "olt_name": "OLT-NARANJILLOS-2", "pon_port": "GPON0/3", "rx_power": -14.0},
+        {"measurement": "optical_power", "onu_serial": "VSOL00A6971D",
+         "field": "status", "value": 6, "time": "2026-11-30T16:12:02+00:00",
+         "olt_name": "CIUDAD-ALIANZA-1", "pon_port": "GPON0/3", "rx_power": -25.0},
+    ]
+    svc = ClientSearchService(wisp=FakeWisp(),
+                              influx=FakeInflux({"optical_power": rows}))
+    got = svc._optical_by_serial("VSOL00A6971D")
+    assert got["olt_name"] == "CIUDAD-ALIANZA-1"
+    assert got["status"] == 6 and got["rx_power"] == -25.0
+    assert got["fisico_ambiguo"] is True
+    assert set(got["olts_vistos"]) == {"OLT-NARANJILLOS-2", "CIUDAD-ALIANZA-1"}

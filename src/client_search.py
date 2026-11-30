@@ -12,6 +12,7 @@ Módulo autocontenido (sin pivot Influx; fusión en Python).
 import logging
 import time
 import re
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
@@ -23,6 +24,7 @@ _CACHE_TTL_SECONDS = 60.0
 _MAX_GROUP = 20
 _MAX_BATCH = 20
 _HISTORY_DAYS = 30
+_PHYSICAL_WINDOW_MINUTES = 30
 
 # Campos de texto de `clientes_enriquecidos` que aportan datos de contacto.
 # Se piden de una sola vez porque comparten tags con el resto de la medición.
@@ -100,6 +102,78 @@ def _as_float(v: Any) -> Optional[float]:
         return None
 
 
+def _physical_ts(v: Any) -> float:
+    """Clave temporal comparable para ordenar observaciones físicas."""
+    if hasattr(v, "timestamp"):
+        try:
+            return float(v.timestamp())
+        except (TypeError, ValueError, OSError):
+            return 0.0
+    s = _iso(v)
+    try:
+        return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _pick_physical_row(rows: List[Dict[str, Any]]
+                       ) -> tuple[Optional[Dict[str, Any]], bool, List[str]]:
+    """Une las filas de una misma observación y elige la más reciente.
+
+    `optical_power` escribe status/rx_power/tx_power como campos distintos de
+    un mismo punto: agrupar por `*field` y tomar `last()` por campo puede
+    mezclar valores de OLTs distintos cuando un serial se ve en más de una.
+    Aquí se agrupa por instante + ubicación, se fusionan los campos de esa
+    observación y sólo gana la más reciente.
+    """
+    if not rows:
+        return None, False, []
+
+    groups: Dict[tuple, Dict[str, Any]] = {}
+    order: List[tuple] = []
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        stamp = _iso(r.get("time"))
+        key = (stamp, str(r.get("olt_name") or ""),
+               str(r.get("pon_port") or ""), str(r.get("onu_index") or ""))
+        if key not in groups:
+            groups[key] = {"time": stamp}
+            order.append(key)
+        target = groups[key]
+
+        field = r.get("field")
+        if field == "status":
+            status = _as_int(r.get("value"))
+            target["status"] = status if status is not None else r.get("value")
+        elif field in ("rx_power", "tx_power"):
+            target[field] = r.get("value")
+
+        # Las filas de prueba y algunos productores traen los valores ya
+        # expandidos en la propia fila; tomarlos sólo si el campo no vino
+        # como `_field` evita mezclar observaciones de otra OLT.
+        for extra in ("rx_power", "tx_power"):
+            if extra not in target and r.get(extra) is not None:
+                target[extra] = r[extra]
+        for tag in ("olt_name", "olt_ip", "pon_port", "onu_index",
+                    "onu_model", "nodo"):
+            if not target.get(tag) and r.get(tag):
+                target[tag] = r[tag]
+
+    if not groups:
+        return None, False, []
+
+    best = max(order, key=lambda k: (_physical_ts(k[0]), order.index(k)))
+    got = dict(groups[best])
+    olts = sorted({str(row["olt_name"]) for row in groups.values()
+                   if row.get("olt_name")})
+    ambiguous = len(olts) > 1
+    if ambiguous:
+        got["fisico_ambiguo"] = True
+        got["olts_vistos"] = olts
+    return got, ambiguous, olts
+
+
 class ClientSearchService:
     def __init__(self, wisp, influx):
         self.wisp = wisp          # WispClient
@@ -112,11 +186,14 @@ class ClientSearchService:
         return self.influx.query(flux) or []
 
     def _optical_by_serial(self, serial: str,
-                           hours: int = 48) -> Optional[Dict]:
-        """Último punto por campo de optical_power para un serial.
+                           hours: int = _PHYSICAL_WINDOW_MINUTES
+                           ) -> Optional[Dict]:
+        """Última observación física coherente de un serial.
 
         Devuelve {status, rx_power, tx_power, olt_name, olt_ip, pon_port,
-        onu_index, onu_model, nodo, time} o None.
+        onu_index, onu_model, nodo, time} de UNA sola medición, o None. Si el
+        serial aparece en varias OLTs dentro de la ventana, gana la más
+        reciente y se añaden `fisico_ambiguo` y `olts_vistos`.
         """
         bucket = self.influx.bucket
         flux = (
@@ -125,32 +202,10 @@ class ClientSearchService:
             f'|> filter(fn: (r) => r["_measurement"] == "optical_power") '
             f'|> filter(fn: (r) => r["onu_serial"] =~ '
             f'/(?i)^{re.escape(_norm_serial(serial))}$/) '
-            f'|> group(columns: ["_field"]) '
-            f'|> last()'
+            f'|> filter(fn: (r) => r["_field"] =~ /^(status|rx_power|tx_power)$/) '
         )
-        rows = self._query(flux)
-        if not rows:
-            return None
-        out: Dict[str, Any] = {}
-        for r in rows:
-            f = r.get("field")
-            if f == "status":
-                try:
-                    out["status"] = int(r.get("value"))
-                except (TypeError, ValueError):
-                    out["status"] = r.get("value")
-            elif f == "rx_power":
-                out["rx_power"] = r.get("value")
-            elif f == "tx_power":
-                out["tx_power"] = r.get("value")
-            for tag in ("olt_name", "olt_ip", "pon_port", "onu_index",
-                        "onu_model", "nodo"):
-                if not out.get(tag) and r.get(tag):
-                    out[tag] = r[tag]
-            if not out.get("time") and r.get("time"):
-                out["time"] = r["time"].isoformat() \
-                    if hasattr(r["time"], "isoformat") else r["time"]
-        return out
+        row, _, _ = _pick_physical_row(self._query(flux))
+        return row
 
     def _routeros_tiene_datos(self, hours: int = 168) -> bool:
         """True si la API de RouterOS entregó MACs PPPoE en la ventana.
@@ -664,8 +719,9 @@ class ClientSearchService:
     # etapas (enriquecido -> óptico -> histórico -> infraestructura).
 
     def _optical_by_serials(self, serials: List[str],
-                            hours: int = 48) -> Dict[str, Dict[str, Any]]:
-        """Último valor de cada campo óptico para N seriales en UNA consulta."""
+                            hours: int = _PHYSICAL_WINDOW_MINUTES
+                            ) -> Dict[str, Dict[str, Any]]:
+        """Última observación física coherente por serial en UNA consulta."""
         if not serials:
             return {}
         alt = "|".join(re.escape(_norm_serial(s)) for s in serials)
@@ -675,28 +731,18 @@ class ClientSearchService:
             f'|> range(start: -{hours}h) '
             f'|> filter(fn: (r) => r["_measurement"] == "optical_power") '
             f'|> filter(fn: (r) => r["onu_serial"] =~ /(?i)^({alt})$/) '
-            f'|> group(columns: ["onu_serial", "_field"]) '
-            f'|> last()'
+            f'|> filter(fn: (r) => r["_field"] =~ /^(status|rx_power|tx_power)$/) '
         )
-        out: Dict[str, Dict[str, Any]] = {}
+        by_serial: Dict[str, List[Dict[str, Any]]] = {}
         for r in self._query(flux):
             sn = _norm_serial(r.get("onu_serial"))
-            if not sn:
-                continue
-            row = out.setdefault(sn, {})
-            field = r.get("field")
-            if field == "status":
-                row["status"] = _as_int(r.get("value"))
-                if row.get("status") is None:
-                    row["status"] = r.get("value")
-            elif field in ("rx_power", "tx_power"):
-                row[field] = r.get("value")
-            for tag in ("olt_name", "olt_ip", "pon_port", "onu_index",
-                        "onu_model", "nodo"):
-                if not row.get(tag) and r.get(tag):
-                    row[tag] = r[tag]
-            if r.get("time"):
-                row["time"] = _iso(r["time"])
+            if sn:
+                by_serial.setdefault(sn, []).append(r)
+        out: Dict[str, Dict[str, Any]] = {}
+        for sn, rows in by_serial.items():
+            row, _, _ = _pick_physical_row(rows)
+            if row:
+                out[sn] = row
         return out
 
     def _history_30d(self, serials: List[str], days: int = 30
