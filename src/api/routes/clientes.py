@@ -243,6 +243,52 @@ def _get_ficha_service():
     return _ficha_service
 
 
+_reconciler = None
+_reconciler_lock = threading.Lock()
+
+
+def _get_reconciler():
+    """IdentityReconciler compartido (lazy, singleton)."""
+    global _reconciler
+    if _reconciler is not None:
+        return _reconciler
+    with _reconciler_lock:
+        if _reconciler is None:
+            from ...identity_reconciler import IdentityReconciler
+
+            search = _get_client_search()
+            _reconciler = IdentityReconciler(
+                wisp=getattr(search, "wisp", None),
+                influx=getattr(search, "influx", None),
+                client_search=search,
+                store=_try_store(lambda s: s),
+            )
+    return _reconciler
+
+
+def _reconciliar(query, avisos: list):
+    """Ficha vigente para serial/documento; avisa si la fuente falla.
+
+    MACs y nombres se dejan al lector existente: no son claves de identidad
+    únicas y reconciliarlas podría sustituir una ficha válida por un vacío.
+    """
+    from ...client_search import _is_mac, _looks_like_name
+
+    q = str(query or "").strip()
+    if not q or _is_mac(q) or _looks_like_name(q):
+        return None
+    try:
+        resultado = _get_reconciler().reconcile(q)
+    except Exception as e:
+        logger.warning(f"Reconciliación de identidad no disponible para {q}: {e}")
+        avisos.append("fuentes_degradadas")
+        return None
+    for aviso in (resultado or {}).get("avisos") or []:
+        if aviso not in avisos:
+            avisos.append(aviso)
+    return resultado
+
+
 def _ficha_desde_lector(**kw) -> dict:
     """Consulta al lector canónico sin propagar fallos de fuentes externas."""
     try:
@@ -450,11 +496,21 @@ async def cliente_vital_batch(
         queries, include_history=include_history, include_infra=include_infra,
     )
     for r in res.get("results", []):
+        avisos: list = []
+        if r.get("found"):
+            rec = _reconciliar(r.get("query"), avisos)
+            if rec is not None:
+                r["ficha"] = rec.get("ficha")
+                r["found"] = bool(rec.get("found"))
+        if avisos:
+            r["avisos"] = avisos
         ficha = r.get("ficha")
         if ficha and ficha.get("nombre"):
             r["ficha"] = _apply_masking(ficha, role)
             continue
         if not r.get("found"):
+            if ficha:
+                r["ficha"] = _apply_masking(ficha, role)
             continue
         canonico = _ficha_desde_lector(**_kw_para_ficha(r.get("query"), ficha))
         if canonico.get("found") and canonico.get("ficha"):
@@ -491,6 +547,21 @@ async def cliente_vital(body: VitalRequest, request: Request):
             "candidatos": int(res.get("candidatos") or 0),
             "ficha": None,
         }
+    avisos: list = []
+    rec = _reconciliar(body.serial or body.documento or body.nombre, avisos)
+    if rec is not None:
+        res = dict(res)
+        res["ficha"] = rec.get("ficha")
+        res["found"] = bool(rec.get("found"))
+    # Sin titular vigente en CZWisp se muestra sólo la verdad física; no se
+    # resurrecta la ficha vieja desde el lector canónico.
+    if rec is not None and not res.get("found") and res.get("ficha"):
+        return {
+            "found": False,
+            "ficha": _apply_masking(res["ficha"], role),
+            "avisos": avisos,
+        }
+
     ficha = res.get("ficha") if res.get("found") else None
     # Un ciclo OLT-only produce fichas sin identidad. El lector canónico
     # completa con WISP vivo o con el último dato conocido del histórico.
@@ -514,6 +585,8 @@ async def cliente_vital(body: VitalRequest, request: Request):
     respuesta = {"found": True, "ficha": _apply_masking(ficha, role)}
     if res.get("advertencia"):
         respuesta["advertencia"] = res["advertencia"]
+    if avisos:
+        respuesta["avisos"] = avisos
     return respuesta
 
 

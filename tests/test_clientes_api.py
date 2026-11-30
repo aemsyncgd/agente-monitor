@@ -505,6 +505,59 @@ def test_vital_batch_devuelve_multiples(monkeypatch):
         assert data["results"][1]["found"] is False
 
 
+def test_busqueda_vital_reconsulta_y_devuelve_serial_actual(monkeypatch):
+    from src.identity_reconciler import IdentityReconciler
+
+    viejo, nuevo = "VSOL00A6971D", "VSOL00A645BD"
+    batch = {
+        "results": [{
+            "query": viejo, "found": True,
+            "ficha": dict(_FICHA_VITAL, serial_onu=viejo),
+            "historico_30d": {"dias_ventana": 30, "muestras_offline": 2},
+            "infraestructura": [],
+        }],
+        "total": 1, "found": 1, "truncated": False,
+    }
+
+    class _FakeBatchSearch(_FakeClientSearch):
+        def find_many(self, queries, **kw):
+            return {"results": [dict(r) for r in batch["results"]],
+                    "total": 1, "found": 1, "truncated": False}
+
+    monkeypatch.setattr(clientes_route, "_get_client_search",
+                        lambda: _FakeBatchSearch())
+    monkeypatch.setattr(IdentityReconciler, "reconcile", lambda self, q: {
+        "ficha": dict(_FICHA_VITAL, serial_onu=nuevo),
+        "found": True, "cambios": [], "avisos": [],
+    })
+    app = FastAPI()
+    app.include_router(router)
+    with TestClient(app) as c:
+        resp = c.post("/api/clientes/vital/batch", json={"queries": [viejo]})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["results"][0]["ficha"]["serial_onu"] == nuevo
+    assert data["results"][0]["historico_30d"]["muestras_offline"] == 2
+
+
+def test_busqueda_vital_degradada_conserva_resultado_y_aviso(monkeypatch):
+    from src.identity_reconciler import IdentityReconciler
+
+    def _falla(self, q):
+        raise RuntimeError("Influx caido")
+
+    monkeypatch.setattr(clientes_route, "_get_client_search",
+                        lambda: _FakeClientSearch())
+    monkeypatch.setattr(IdentityReconciler, "reconcile", _falla)
+    app = FastAPI()
+    app.include_router(router)
+    with TestClient(app) as c:
+        resp = c.post("/api/clientes/vital", json={"serial": "GPON00F58B52"})
+    assert resp.status_code == 200
+    assert resp.json()["ficha"]["serial_onu"] == "GPON00F58B52"
+    assert "fuentes_degradadas" in resp.json()["avisos"]
+
+
 def test_vital_batch_completa_identidad_de_serial_vsol(monkeypatch):
     """Un serial VSOL sin identidad en find_many se completa por serial.
 
