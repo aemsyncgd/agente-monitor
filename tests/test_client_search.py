@@ -494,6 +494,7 @@ def test_optical_multi_olt_no_mezcla_campos():
     svc = ClientSearchService(wisp=FakeWisp(),
                               influx=FakeInflux({"optical_power": rows}))
     got = svc._optical_by_serial("VSOL00A6971D")
+    assert got["onu_serial"] == "VSOL00A6971D"
     assert got["olt_name"] == "CIUDAD-ALIANZA-1"
     assert got["status"] == 6 and got["rx_power"] == -25.0
     assert got["fisico_ambiguo"] is True

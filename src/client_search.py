@@ -155,8 +155,8 @@ def _pick_physical_row(rows: List[Dict[str, Any]]
         for extra in ("rx_power", "tx_power"):
             if extra not in target and r.get(extra) is not None:
                 target[extra] = r[extra]
-        for tag in ("olt_name", "olt_ip", "pon_port", "onu_index",
-                    "onu_model", "nodo"):
+        for tag in ("onu_serial", "olt_name", "olt_ip", "pon_port",
+                    "onu_index", "onu_model", "nodo"):
             if not target.get(tag) and r.get(tag):
                 target[tag] = r[tag]
 
