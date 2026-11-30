@@ -139,6 +139,8 @@ policy:
   quiet_hours_summary_interval_minutes: 240
 scheduler:
   enabled: true
+  # Obsoleto: los horarios del reporte diario se leen de config/reporte-config.json
+  # (fuente única, también usada por el reporter). Se mantiene por compatibilidad.
   daily_report_hour: 06:00
   weekly_report_day: monday
   weekly_report_hour: 07:00
@@ -170,6 +172,9 @@ enrichment:
   # (ciclo OLT ~469s) y el respaldo óptico sigue tapando huecos.
   lookback_hours: 6
   state_file: data/enrichment_state.json
+  # Las identidades deben estar frescas para detectar fallas: reconciliar
+  # CZWisp + observación física de los seriales con cambio reciente.
+  refresh_interval_minutes: 5
 fault_detection:
   enabled: true
   # 15 min (no 10): p90 real de duracion ~40 min hace inviable 10 min; los

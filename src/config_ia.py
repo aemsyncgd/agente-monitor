@@ -457,6 +457,7 @@ class EnrichmentConfig:
     interval_minutes: int = 15
     lookback_hours: int = 168
     state_file: str = "data/enrichment_state.json"
+    refresh_interval_minutes: int = 5
 
 
 # === Configuración de Detección de Fallas NAP/Zona ===
@@ -872,7 +873,8 @@ def load_config_ia(path: str) -> ConfigIA:
             enabled=en.get("enabled", True),
             interval_minutes=en.get("interval_minutes", 15),
             lookback_hours=en.get("lookback_hours", 168),
-            state_file=en.get("state_file", "data/enrichment_state.json")
+            state_file=en.get("state_file", "data/enrichment_state.json"),
+            refresh_interval_minutes=en.get("refresh_interval_minutes", 5),
         )
 
     if "fault_detection" in raw:
