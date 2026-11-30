@@ -1,8 +1,11 @@
 # src/storage/influx_client.py
 import time
 import logging
+from datetime import datetime, timezone
 from typing import Dict, List, Optional, Any
 from dataclasses import dataclass, field
+
+import requests
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +27,9 @@ class InfluxClient:
         self._client = None
         self._write_api = None
         self._query_api = None
+        # Último error de conexión/consulta. Los llamadores que necesitan
+        # distinguir "sin datos" de "falló InfluxDB" pueden consultarlo.
+        self.last_error: Optional[str] = None
     
     def connect(self) -> bool:
         try:
@@ -39,9 +45,11 @@ class InfluxClient:
             self._write_api = self._client.write_api(write_options=SYNCHRONOUS)
             self._query_api = self._client.query_api()
             
+            self.last_error = None
             logger.info(f"InfluxDB connected: {self.url}")
             return True
         except Exception as e:
+            self.last_error = f"{type(e).__name__}: {e}"
             logger.error(f"InfluxDB connection failed: {e}")
             return False
     
@@ -108,7 +116,74 @@ class InfluxClient:
         except Exception as e:
             logger.error(f"InfluxDB batch write failed: {e}")
             return 0
-    
+
+    def delete_points(self, measurement: str, predicate: str,
+                      start: str = "1970-01-01T00:00:00Z",
+                      stop: Optional[str] = None) -> bool:
+        """Borra puntos por predicado usando la API v2 de InfluxDB.
+
+        Los tags son inmutables: para corregir una serie hay que borrarla y
+        volver a escribirla. El predicado se pasa tal cual; el llamador debe
+        escapar los valores que interponga.
+        """
+        body = {
+            "org": self.org,
+            "bucket": self.bucket,
+            "start": start,
+            "stop": stop or datetime.now(timezone.utc).isoformat(),
+            "predicate": f'_measurement="{measurement}" and {predicate}',
+        }
+        try:
+            resp = requests.post(
+                f"{self.url.rstrip('/')}/api/v2/delete",
+                json=body,
+                headers={"Authorization": f"Token {self.token}"},
+                timeout=30,
+            )
+            if resp.status_code != 204:
+                self.last_error = f"HTTP {resp.status_code}: {resp.text[:300]}"
+                logger.error(f"InfluxDB delete failed: {self.last_error}")
+                return False
+            self.last_error = None
+            return True
+        except Exception as e:
+            self.last_error = f"{type(e).__name__}: {e}"
+            logger.error(f"InfluxDB delete failed: {e}")
+            return False
+
+    def query_stream(self, flux: str):
+        """Como `query()` pero entrega las filas una a una.
+
+        Las consultas `last()` sobre todo el bucket devuelven cientos de miles
+        de filas; materializarlas en una lista agotaba la memoria del scheduler
+        (pico medido: ~1 GB con 7 días). El consumidor puede agregarlas sin
+        retenerlas todas.
+        """
+        if self._query_api is None:
+            self.last_error = "not connected"
+            logger.error("InfluxDB query_stream: cliente no conectado")
+            return
+        try:
+            for record in self._query_api.query_stream(flux, org=self.org):
+                values = getattr(record, "values", {}) or {}
+                result = {
+                    "measurement": values.get("_measurement", ""),
+                    "field": values.get("_field", ""),
+                    "value": values.get("_value"),
+                }
+                if "_time" in values:
+                    result["time"] = values["_time"]
+                for k, v in values.items():
+                    if k not in ("_time", "_measurement", "_field", "_value",
+                                 "_result", "_start", "_stop"):
+                        result[k] = v
+                yield result
+            self.last_error = None
+        except Exception as e:
+            self.last_error = f"{type(e).__name__}: {e}"
+            logger.error(f"InfluxDB query_stream failed: {e}")
+            return
+
     def query(self, flux: str) -> List[Dict]:
         try:
             tables = self._query_api.query(flux, org=self.org)
@@ -127,8 +202,10 @@ class InfluxClient:
                         if k not in ("_time", "_measurement", "_field", "_value", "_result", "_start", "_stop"):
                             result[k] = v
                     results.append(result)
+            self.last_error = None
             return results
         except Exception as e:
+            self.last_error = f"{type(e).__name__}: {e}"
             logger.error(f"InfluxDB query failed: {e}")
             return []
     
