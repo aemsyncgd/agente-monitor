@@ -127,8 +127,6 @@ class InfluxClient:
         escapar los valores que interponga.
         """
         body = {
-            "org": self.org,
-            "bucket": self.bucket,
             "start": start,
             "stop": stop or datetime.now(timezone.utc).isoformat(),
             "predicate": f'_measurement="{measurement}" and {predicate}',
@@ -136,6 +134,7 @@ class InfluxClient:
         try:
             resp = requests.post(
                 f"{self.url.rstrip('/')}/api/v2/delete",
+                params={"org": self.org, "bucket": self.bucket},
                 json=body,
                 headers={"Authorization": f"Token {self.token}"},
                 timeout=30,

@@ -8,8 +8,9 @@ def test_delete_points_construye_predicado_y_autorizacion(monkeypatch):
     class Resp:
         status_code = 204
 
-    def fake_post(url, json=None, headers=None, timeout=None):
-        captured.update(url=url, json=json, headers=headers, timeout=timeout)
+    def fake_post(url, params=None, json=None, headers=None, timeout=None):
+        captured.update(url=url, params=params, json=json, headers=headers,
+                        timeout=timeout)
         return Resp()
 
     import requests
@@ -21,8 +22,11 @@ def test_delete_points_construye_predicado_y_autorizacion(monkeypatch):
         'serial_onu="VIEJO" and documento="27355479"',
     ) is True
     assert captured["url"] == "http://influx:8086/api/v2/delete"
-    assert captured["json"]["org"] == "vidanet"
-    assert captured["json"]["bucket"] == "monitoreo"
+    # InfluxDB v2 lee org/bucket de la query string: en el body los ignora
+    # y responde 400 "Please provide either orgID or org".
+    assert captured["params"] == {"org": "vidanet", "bucket": "monitoreo"}
+    assert "org" not in captured["json"]
+    assert "bucket" not in captured["json"]
     assert captured["json"]["predicate"] == (
         '_measurement="clientes_enriquecidos" and '
         'serial_onu="VIEJO" and documento="27355479"'
