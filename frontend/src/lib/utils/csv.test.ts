@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildClientsCsv, csvEscapeCell } from './csv';
+import { buildClientsCsv, csvEscapeCell } from './csv.ts';
 
 test('csvEscapeCell quotes commas, quotes, and newlines', () => {
   assert.equal(csvEscapeCell('a,b'), '"a,b"');

@@ -1,11 +1,13 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import Card from '../ui/Card.svelte';
-  import { fetchClientDetail, parseClientQueries, searchClients } from '$lib/api/clients';
+  import { fetchClientDetail, fetchClientsFullBatch, parseClientQueries, searchClients } from '$lib/api/clients';
+  import { buildClientsCsv, downloadCsv } from '$lib/utils/csv';
   import type { ClientValue, ClientVitalResult } from '$lib/types/clients';
 
   let text = '';
   let loading = false;
+  let exporting = false;
   let errorText = '';
   let truncated = false;
   let found = 0;
@@ -15,8 +17,12 @@
   let detailLoading = false;
   let showPppoePass = false;
   let controller: AbortController | null = null;
+  let exportController: AbortController | null = null;
 
-  onDestroy(() => controller?.abort());
+  onDestroy(() => {
+    controller?.abort();
+    exportController?.abort();
+  });
 
   function display(value: ClientValue): string {
     if (value === null || value === undefined || value === '') return '—';
@@ -65,6 +71,34 @@
       const down = [1, 4, 6].includes(Number(sample.status));
       return { down, height: down ? 'h-full' : 'h-2' };
     });
+  }
+
+  function exportFilename(): string {
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
+    return `clientes_export_${stamp}.csv`;
+  }
+
+  async function exportCsv(): Promise<void> {
+    if (exporting || !results.length) return;
+    exportController?.abort();
+    exportController = new AbortController();
+    exporting = true;
+    errorText = '';
+    try {
+      const visible = results;
+      const queries = visible.map((result) => result.query);
+      const full = await fetchClientsFullBatch(queries, exportController.signal);
+      const byQuery = new Map(full.map((result) => [result.query, result]));
+      const merged = visible.map((result) => byQuery.get(result.query) ?? result);
+      downloadCsv(buildClientsCsv(merged), exportFilename());
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+      errorText = error instanceof Error ? error.message : 'Error al exportar CSV';
+    } finally {
+      exporting = false;
+    }
   }
 
   async function runSearch(): Promise<void> {
@@ -140,6 +174,11 @@
     <button type="button" class="btn btn-primary" disabled={loading || !text.trim()} on:click={() => void runSearch()}>
       {loading ? 'Buscando…' : 'Buscar'}
     </button>
+    {#if results.length}
+      <button type="button" class="btn" disabled={exporting || loading} on:click={() => void exportCsv()}>
+        {exporting ? 'Exportando…' : 'Exportar CSV'}
+      </button>
+    {/if}
     {#if total}
       <span class="text-xs text-surface-400"><span class="tabular font-semibold text-surface-200">{found}</span> de <span class="tabular">{total}</span> encontrados</span>
     {/if}
