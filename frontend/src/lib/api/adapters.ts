@@ -15,6 +15,7 @@ import type {
   OnuInfo,
   OltInfo,
   PingTarget,
+  ScanningConfig,
   SeriesInfo,
   SeriesPoint
 } from '$lib/types';
@@ -444,13 +445,44 @@ export function trafficSeriesFromHistories(groups: TrafficGroup[]): SeriesInfo[]
 const clamp = (value: number, min: number, max: number, fallback: number): number =>
   Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
 
+/** Valores seguros de escaneo, usados cuando una config antigua no trae `scanning`. */
+export const DEFAULT_SCANNING: ScanningConfig = {
+  scanIntervalSeconds: 300,
+  walkDelaySeconds: 1,
+  parallelOltScans: 3,
+  snmpTimeoutSeconds: 15,
+  maxRetries: 2,
+  g2bModeEnabled: true,
+  batchSizeG2B: 16
+};
+
+/**
+ * Toda config en circulación debe tener `scanning` completo: las guardadas antes
+ * de existir esta sección y las adaptadas de /api/tv/config no lo incluyen.
+ */
+export function normalizeScanning<T extends DashboardConfig>(config: T): T {
+  const raw = row((config as { scanning?: unknown }).scanning);
+  return {
+    ...config,
+    scanning: {
+      scanIntervalSeconds: clamp(number(raw.scanIntervalSeconds, DEFAULT_SCANNING.scanIntervalSeconds), 10, 600, DEFAULT_SCANNING.scanIntervalSeconds),
+      walkDelaySeconds: clamp(number(raw.walkDelaySeconds, DEFAULT_SCANNING.walkDelaySeconds), 0, 10, DEFAULT_SCANNING.walkDelaySeconds),
+      parallelOltScans: clamp(number(raw.parallelOltScans, DEFAULT_SCANNING.parallelOltScans), 1, 10, DEFAULT_SCANNING.parallelOltScans),
+      snmpTimeoutSeconds: clamp(number(raw.snmpTimeoutSeconds, DEFAULT_SCANNING.snmpTimeoutSeconds), 5, 60, DEFAULT_SCANNING.snmpTimeoutSeconds),
+      maxRetries: clamp(number(raw.maxRetries, DEFAULT_SCANNING.maxRetries), 1, 5, DEFAULT_SCANNING.maxRetries),
+      g2bModeEnabled: raw.g2bModeEnabled === undefined ? DEFAULT_SCANNING.g2bModeEnabled : Boolean(raw.g2bModeEnabled),
+      batchSizeG2B: clamp(number(raw.batchSizeG2B, DEFAULT_SCANNING.batchSizeG2B), 8, 32, DEFAULT_SCANNING.batchSizeG2B)
+    }
+  };
+}
+
 export function mergeConfig<T extends DashboardConfig>(base: T, incoming: unknown): T {
   const patch = row(incoming);
   const baseTv = base.tv;
   const patchTv = row(patch.tv);
   const thresholds = row(patch.thresholds);
   const notifications = row(patch.notifications);
-  return {
+  return normalizeScanning({
     ...base,
     version: number(patch.version, base.version),
     updatedAt: text(patch.updatedAt, base.updatedAt),
@@ -476,7 +508,7 @@ export function mergeConfig<T extends DashboardConfig>(base: T, incoming: unknow
     },
     widgets: Array.isArray(patch.widgets) ? (patch.widgets as T['widgets']) : base.widgets,
     devices: Array.isArray(patch.devices) ? (patch.devices as T['devices']) : base.devices
-  };
+  });
 }
 
 const LEGACY_TV_DEFAULTS = {
@@ -520,7 +552,7 @@ export function adaptLegacyTvConfig(payload: unknown, base: DashboardConfig): Da
       deviceId: `mk:${slug(legacyTv.wan1_interface)}`
     }
   );
-  return {
+  return normalizeScanning({
     ...base,
     updatedAt: new Date().toISOString(),
     tv: { ...base.tv, refreshSeconds: legacyTv.refresh_seconds },
@@ -528,7 +560,7 @@ export function adaptLegacyTvConfig(payload: unknown, base: DashboardConfig): Da
     widgets: interfacesWidgets.length
       ? [...base.widgets.filter((widget) => !widget.key.startsWith('interface:')), ...interfacesWidgets]
       : base.widgets
-  };
+  });
 }
 
 /** Inverso de adaptLegacyTvConfig: guarda la config de la SPA en /api/tv/config. */

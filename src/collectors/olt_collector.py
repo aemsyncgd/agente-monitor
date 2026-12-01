@@ -380,7 +380,7 @@ class OltCollector(BaseCollector):
         self.timeout = timeout
         self._batch_size = 8
         self._g2b_mode = False
-        self.mac_walk_delay = 3  # segundos entre walks de FDB (no saturar OLT)
+        self.mac_walk_delay = 1  # segundos entre walks de FDB (reducido para real-time)
         # Dedupe de onu_mac/onu_location: estas mediciones describen el estado
         # FDB (learned=1) que el dashboard solo consulta con last() por MAC.
         # Reescribir toda la FDB en cada ciclo (~8 min) creaba ~14k pts/ciclo
@@ -517,20 +517,51 @@ class OltCollector(BaseCollector):
         errors: List[str] = []
         now_val = now if now is not None else time.time()
         try:
+            # Walks paralelos: obtenemos todos los datos SNMP de IF-MIB en paralelo
+            # en lugar de secuencialmente con delays, reduciendo el tiempo total
+            walk_tasks = []
             if if_desc is None:
-                if_desc = await self._subprocess_bulkwalk(self.OID_IF_DESC, timeout=30)
-                await asyncio.sleep(self.mac_walk_delay)
+                walk_tasks.append(('desc', self._subprocess_bulkwalk(self.OID_IF_DESC, timeout=30)))
+            else:
+                walk_tasks.append(('desc', asyncio.sleep(0, result=if_desc)))
+            
             if if_status is None:
-                if_status = await self._subprocess_bulkwalk(self.OID_IF_STATUS, timeout=30)
-                await asyncio.sleep(self.mac_walk_delay)
+                walk_tasks.append(('status', self._subprocess_bulkwalk(self.OID_IF_STATUS, timeout=30)))
+            else:
+                walk_tasks.append(('status', asyncio.sleep(0, result=if_status)))
+            
             if if_in is None:
-                if_in = await self._subprocess_bulkwalk(self.OID_IF_HCIN, timeout=30)
-                await asyncio.sleep(self.mac_walk_delay)
+                walk_tasks.append(('in', self._subprocess_bulkwalk(self.OID_IF_HCIN, timeout=30)))
+            else:
+                walk_tasks.append(('in', asyncio.sleep(0, result=if_in)))
+            
             if if_out is None:
-                if_out = await self._subprocess_bulkwalk(self.OID_IF_HCOUT, timeout=30)
-
-            if if_status is None:
-                if_status = {}
+                walk_tasks.append(('out', self._subprocess_bulkwalk(self.OID_IF_HCOUT, timeout=30)))
+            else:
+                walk_tasks.append(('out', asyncio.sleep(0, result=if_out)))
+            
+            # Ejecutar todos los walks en paralelo
+            results = await asyncio.gather(*[t[1] for t in walk_tasks], return_exceptions=True)
+            
+            # Manejar resultados y excepciones
+            if_desc = {}
+            if_status = {}
+            if_in = {}
+            if_out = {}
+            
+            desc_result = results[0] if not isinstance(results[0], Exception) else None
+            status_result = results[1] if not isinstance(results[1], Exception) else None
+            in_result = results[2] if not isinstance(results[2], Exception) else None
+            out_result = results[3] if not isinstance(results[3], Exception) else None
+            
+            if desc_result:
+                if_desc = desc_result
+            if status_result:
+                if_status = status_result
+            if in_result:
+                if_in = in_result
+            if out_result:
+                if_out = out_result
 
             for idx, name_raw in (if_desc or {}).items():
                 iface_type = classify_interface_name(str(name_raw))
@@ -621,7 +652,7 @@ class OltCollector(BaseCollector):
             if sys_desc is not None:
                 break
             if attempt < 2:
-                await asyncio.sleep(3)
+                await asyncio.sleep(1)
         if sys_desc is None:
             errors.append(f"OLT {self.config.ip} not responding")
             snmp_engine.close_dispatcher()
@@ -658,13 +689,13 @@ class OltCollector(BaseCollector):
         
         # 2. Walks via subprocess - sequential with cooldown to avoid overwhelming OLT
         onu_status = await self._subprocess_bulkwalk(self.OID_ONU_STATUS)
-        await asyncio.sleep(3)
+        await asyncio.sleep(1)
         
         onu_serial = await self._subprocess_bulkwalk(f"{self.OID_ONU_IDENT}.5")
-        await asyncio.sleep(3)
+        await asyncio.sleep(1)
         
         onu_model = await self._subprocess_bulkwalk(f"{self.OID_ONU_IDENT}.6")
-        await asyncio.sleep(3)
+        await asyncio.sleep(1)
         
         # Interface walks (optional, skip if OLT is slow)
         if_desc = await self._subprocess_bulkwalk(self.OID_IF_DESC, timeout=30)

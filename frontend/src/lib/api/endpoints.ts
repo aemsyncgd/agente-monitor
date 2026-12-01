@@ -14,6 +14,7 @@ import {
   appendDiscoveredDevices,
   mergeConfig,
   adaptNodes,
+  normalizeScanning,
   toLegacyTvConfig,
   slug,
   trafficSeriesFromHistories,
@@ -66,7 +67,8 @@ function localWrite<T>(key: string, value: T): void {
 
 export function cachedConfig(): DashboardConfig {
   // En modo estricto NUNCA se siembra configuración demo (evita datos falsos).
-  return localRead<DashboardConfig>(CONFIG_KEY, envConfig.demoMode ? demo.demoConfig() : demo.emptyConfig());
+  // Una config guardada antes de existir `scanning` debe seguir siendo válida.
+  return normalizeScanning(localRead<DashboardConfig>(CONFIG_KEY, envConfig.demoMode ? demo.demoConfig() : demo.emptyConfig()));
 }
 
 function buildLinks(ping: PingTarget[], mikrotiks: MikrotikInfo[]): LinkInfo[] {

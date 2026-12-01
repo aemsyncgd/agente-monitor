@@ -13,6 +13,7 @@ EnvironmentFile=@PROJECT_DIR@/.env.ia
 ExecStart=@PROJECT_DIR@/venv/bin/python3 -m src.ai.agent_loop
 Restart=always
 RestartSec=10
+MemoryMax=1G
 TimeoutStopSec=30
 KillSignal=SIGTERM
 

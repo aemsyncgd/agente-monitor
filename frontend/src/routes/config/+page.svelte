@@ -1,10 +1,21 @@
 <script lang="ts">
-  import Card from '$lib/components/ui/Card.svelte';
+  import AccordionCard from '$lib/components/ui/AccordionCard.svelte';
   import Badge from '$lib/components/ui/Badge.svelte';
   import WidgetEditor from '$lib/components/config/WidgetEditor.svelte';
   import OperationalSettings from '$lib/components/config/OperationalSettings.svelte';
+  import ScanningSettings from '$lib/components/config/ScanningSettings.svelte';
+  import ReporteTelegramSettings from '$lib/components/config/ReporteTelegramSettings.svelte';
   import DeviceRegistry from '$lib/components/config/DeviceRegistry.svelte';
   import { configSource, configState, persistConfig } from '$lib/stores/config';
+
+  type ConfigSection = 'widgets' | 'operational' | 'scanning' | 'reporte' | 'devices';
+
+  // Una sola tarjeta abierta a la vez; ninguna abierta al entrar.
+  let openSection: ConfigSection | null = null;
+
+  function toggleSection(section: ConfigSection): void {
+    openSection = openSection === section ? null : section;
+  }
 </script>
 
 <svelte:head><title>Configuración · Agente Monitor</title></svelte:head>
@@ -21,15 +32,48 @@
     </button>
   </div>
 
-  <Card title="Widgets, vistas y visibilidad" subtitle="Define dónde aparece cada módulo, incluidas las pantallas /tv/*">
+  <AccordionCard
+    title="Widgets, vistas y visibilidad"
+    subtitle="Define dónde aparece cada módulo, incluidas las pantallas /tv/*"
+    open={openSection === 'widgets'}
+    onToggle={() => toggleSection('widgets')}
+  >
     <WidgetEditor />
-  </Card>
+  </AccordionCard>
 
-  <Card title="Parámetros operativos" subtitle="Umbrales, notificaciones e intervalos de consulta">
+  <AccordionCard
+    title="Parámetros operativos"
+    subtitle="Umbrales, notificaciones e intervalos de consulta"
+    open={openSection === 'operational'}
+    onToggle={() => toggleSection('operational')}
+  >
     <OperationalSettings />
-  </Card>
+  </AccordionCard>
 
-  <Card title="Registro de equipos" subtitle="Los identificadores nuevos se anexan solos con valores por defecto seguros">
+  <AccordionCard
+    title="Configuración de escaneo"
+    subtitle="Tiempos de escaneo, conexiones y parámetros OLT"
+    open={openSection === 'scanning'}
+    onToggle={() => toggleSection('scanning')}
+  >
+    <ScanningSettings />
+  </AccordionCard>
+
+  <AccordionCard
+    title="Reporte Telegram"
+    subtitle="Horarios, equipos e interfaces con gráfico histórico; envío inmediato"
+    open={openSection === 'reporte'}
+    onToggle={() => toggleSection('reporte')}
+  >
+    <ReporteTelegramSettings />
+  </AccordionCard>
+
+  <AccordionCard
+    title="Registro de equipos"
+    subtitle="Los identificadores nuevos se anexan solos con valores por defecto seguros"
+    open={openSection === 'devices'}
+    onToggle={() => toggleSection('devices')}
+  >
     <DeviceRegistry />
-  </Card>
+  </AccordionCard>
 </div>

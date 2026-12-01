@@ -1,6 +1,6 @@
 # Despliegue del nuevo dashboard en el host de producción
 
-> **Estado actual (2026-11-27):** ya está desplegado en `172.16.126.2:5173` con este procedimiento. Unidad: `agente-monitor-dashboard.service` (`systemctl --user`). El dashboard clásico sigue en `:8000/`. Durante la transición del auth **la API no exige key**: funciona sin `/login` y sin credenciales.
+> **Estado actual:** desplegado en `http://172.16.126.2/` (puerto 80) con redirección a `https://172.16.126.2/` (puerto 443, certificado autofirmado temporal). Unidad: `agente-monitor-dashboard.service` (`systemctl --user`). El dashboard clásico sigue en `:8000/`. Durante la transición del auth **la API no exige key**: funciona sin `/login` y sin credenciales.
 
 Este host es de **pruebas**. La SPA se compila aquí y a producción **se copia el resultado**, no el proyecto de desarrollo. No hace falta instalar Node allí.
 
@@ -65,7 +65,7 @@ export PATH=/tmp/opencode/node/bin:$PATH
 cd /home/monitor/agente-monitor/frontend
 npm run check                 # 0 errores, 0 warnings
 npm run check:config          # round-trip de /api/tv/config sin perder campos
-BASE_PATH= npm run build      # genera frontend/build/ para la raíz (en :5173)
+BASE_PATH= npm run build      # genera frontend/build/ para la raíz (servido en 80/443)
 
 # Verificación del artefacto antes de copiar
 grep -rho 'PUBLIC_DEMO_MODE:"[^"]*"' build/_app/immutable | sort -u   # -> "false"
@@ -125,28 +125,45 @@ location /api/ { proxy_pass http://127.0.0.1:8000; }
 # Se conservan intactas /, /backbone y /olts (FastAPI).
 ```
 
-## 4. Despliegue temporal en el puerto 5173 (el usado ahora)
+## 4. Despliegue en puerto 80/443 (actual)
 
-No hace falta copiar fuentes ni instalar dependencias: basta el build y `scripts/serve-static.mjs`, que acepta `--api` para reenviar `/api/*` al backend y mantener todo en el mismo origen (sin credenciales, incluidos los `POST`).
+`frontend/scripts/serve-static.mjs` sirve la SPA en HTTPS (443) y redirige HTTP (80) a HTTPS. También proxya `/api/*` al backend FastAPI en `127.0.0.1:8000`, manteniendo mismo origen.
+
+### Certificado temporal
+
+Mientras se gestionan certificados reales, se usa un autofirmado local:
 
 ```bash
-# copiar solo dos cosas
-tar -C frontend -cf - build scripts/serve-static.mjs | \
-  ssh -p 2022 server@172.16.126.2 'tar -C /home/server/agente-monitor/frontend -xf -'
+mkdir -p frontend/certs
+openssl req -x509 -newkey rsa:2048 -sha256 -days 3650 -nodes \
+  -keyout frontend/certs/dev.key -out frontend/certs/dev.crt \
+  -subj '/CN=agente-monitor/O=AgenteMonitor/C=VE' \
+  -addext 'subjectAltName=IP:172.16.126.2,IP:127.0.0.1,DNS:localhost'
 ```
 
-Unidad `~/.config/systemd/user/agente-monitor-dashboard.service`:
+> El navegador mostrará advertencia hasta instalar un certificado confiable. La URL ya responde por 443.
+
+### Puertos privilegiados (80/443)
+
+En Linux, puertos <1024 requieren privilegios. Opciones:
+
+- **Servicio de sistema/root**: correr con `CAP_NET_BIND_SERVICE` o como root.
+- **Servicio de usuario**: dar capability al binario Node (`sudo setcap 'cap_net_bind_service=+ep' /usr/bin/node`) o usar `authbind`/redirect iptables. `setcap` aplica al binario, no al script.
+
+### Unidad systemd (usuario)
+
+`~/.config/systemd/user/agente-monitor-dashboard.service`:
 
 ```ini
 [Unit]
-Description=Dashboard SvelteKit (SPA) en :5173 con proxy /api a FastAPI
+Description=Dashboard SvelteKit (SPA) en :80/:443 con proxy /api a FastAPI
 After=agente-monitor.service
 Wants=agente-monitor.service
 
 [Service]
 Type=simple
 WorkingDirectory=/home/server/agente-monitor/frontend
-ExecStart=/usr/bin/node /home/server/agente-monitor/frontend/scripts/serve-static.mjs --host 0.0.0.0 --port 5173 --api http://127.0.0.1:8000
+ExecStart=/usr/bin/node /home/server/agente-monitor/frontend/scripts/serve-static.mjs --host 0.0.0.0 --port 80 --https-port 443 --cert certs/dev.crt --key certs/dev.key --api http://127.0.0.1:8000
 Restart=always
 RestartSec=5
 
@@ -159,11 +176,13 @@ systemctl --user daemon-reload
 systemctl --user enable --now agente-monitor-dashboard.service
 ```
 
-Para volver al modo dev server con Vite, sí harían falta las fuentes y `npm ci`; en ese caso hay origen cruzado y habría que proxyar `/api` o ampliar `ALLOWED_ORIGINS`. La API ya no exige key, pero con origen cruzado seguiría haciendo falta el proxy o CORS.
+Para desarrollo local sin privilegios: `node scripts/serve-static.mjs --port 5173 --api http://127.0.0.1:8000`.
 
 ## 5. Verificación en producción
 
 ```bash
+curl -k -s -o /dev/null -w 'https root %{http_code}\n' https://127.0.0.1/
+curl -s -o /dev/null -w 'http redirect %{http_code}\n' http://127.0.0.1/
 curl -s -o /dev/null -w 'app root %{http_code}\n'  http://127.0.0.1:8000/app/
 curl -s -o /dev/null -w 'app clients %{http_code}\n' http://127.0.0.1:8000/app/clients
 curl -s -o /dev/null -w 'legacy %{http_code}\n' http://127.0.0.1:8000/

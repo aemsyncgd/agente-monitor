@@ -1,6 +1,7 @@
 <script lang="ts">
   /** Gráfica de tendencias con LayerChart (Svelte 5). Datos del modelo canónico. */
   import { AreaChart, defaultChartPadding } from 'layerchart';
+  import type { FormatType } from '@layerstack/utils';
   import type { SeriesInfo } from '$lib/types';
   import { buildSeriesRows } from '$lib/utils/series';
 
@@ -8,10 +9,14 @@
   export let height = 240;
   export let compact = false;
   export let showLegend = true;
+  export let valueFormat: FormatType | undefined = undefined;
 
   $: rows = buildSeriesRows(series);
   $: data = rows.data;
   $: chartSeries = rows.chartSeries;
+  $: tooltipProps = valueFormat
+    ? { tooltip: { item: { format: valueFormat } } }
+    : undefined;
 </script>
 
 {#if data.length}
@@ -26,6 +31,7 @@
       axis={!compact}
       grid={!compact}
       legend={!compact && showLegend}
+      props={tooltipProps}
     />
   </div>
 {:else}

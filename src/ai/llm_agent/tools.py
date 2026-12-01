@@ -18,6 +18,20 @@ from typing import Dict, List, Optional, Any, Callable, Tuple
 
 logger = logging.getLogger(__name__)
 
+# Tope de eventos de syslog leídos por herramienta del LLM. Sin él, cada tool
+# materializaba el ZSET completo en Python (mismo criterio que el _SCAN_LIMIT
+# de la API): con el volumen real de logs eso infla la RAM del agente.
+_SYSLOG_SCAN_LIMIT = 20000
+
+
+def _read_syslog_recent(r, now: float, cutoff: float):
+    """Máximo `_SYSLOG_SCAN_LIMIT` eventos, más recientes primero, desde Redis."""
+    items = r.zrevrangebyscore(
+        'syslog:recent', now, cutoff, start=0, num=_SYSLOG_SCAN_LIMIT
+    )
+    return list(items) if items else []
+
+
 # ---------------------------------------------------------------------------
 # InfluxDB reader (lightweight, no torch)
 # ---------------------------------------------------------------------------
@@ -523,7 +537,7 @@ class ToolRegistry:
         try:
             now = time.time()
             cutoff = now - minutes * 60
-            items = r.zrangebyscore('syslog:recent', cutoff, now)
+            items = _read_syslog_recent(r, now, cutoff)
             out = []
             for s in items:
                 try:
@@ -563,7 +577,7 @@ class ToolRegistry:
         try:
             now = time.time()
             cutoff = now - minutes * 60
-            items = r.zrangebyscore('syslog:recent', cutoff, now)
+            items = _read_syslog_recent(r, now, cutoff)
             out = []
             for s in items:
                 try:
@@ -587,7 +601,7 @@ class ToolRegistry:
         try:
             now = time.time()
             cutoff = now - minutes * 60
-            items = r.zrangebyscore('syslog:recent', cutoff, now)
+            items = _read_syslog_recent(r, now, cutoff)
             events = []
             for s in items:
                 try:

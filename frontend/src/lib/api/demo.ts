@@ -18,6 +18,7 @@ import type {
   SummaryInfo,
   TvTokenInfo
 } from '$lib/types';
+import { DEFAULT_SCANNING } from './adapters';
 
 function mulberry32(seed: number): () => number {
   let a = seed;
@@ -295,7 +296,8 @@ export function demoConfig(): DashboardConfig {
       hideCursorMs: 8000
     },
     widgets,
-    devices
+    devices,
+    scanning: { ...DEFAULT_SCANNING }
   };
 }
 
@@ -306,7 +308,8 @@ export function emptyConfig(): DashboardConfig {
     ...base,
     updatedAt: new Date().toISOString(),
     devices: [],
-    widgets: base.widgets.map((widget) => ({ ...widget, deviceId: undefined }))
+    widgets: base.widgets.map((widget) => ({ ...widget, deviceId: undefined })),
+    scanning: base.scanning
   };
 }
 

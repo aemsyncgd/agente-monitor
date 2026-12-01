@@ -1,534 +1,1572 @@
 <!DOCTYPE html>
-<html lang="es" class="dark h-full">
+<html lang="es">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>VIDANET - OLTs & Fiber TV Dashboard</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script>
-        tailwind.config = {
-            darkMode: 'class',
-            theme: {
-                extend: {
-                    colors: {
-                        surface: {
-                            950: '#090d16', 900: '#0f172a', 800: '#1e293b',
-                            700: '#334155', 600: '#475569', 500: '#7c8ba1',
-                            400: '#94a3b8', 200: '#e2e8f0', 100: '#f1f5f9'
-                        },
-                        brand: { 500: '#06b6d4', 400: '#22d3ee', 300: '#67e8f9' }
-                    }
-                }
-            }
-        }
-    </script>
-    <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
-    <style>
-        [v-cloak] { display: none; }
-        body { font-family: system-ui, -apple-system, sans-serif; background: #090d16; }
-        ::-webkit-scrollbar { width: 6px; height: 6px; }
-        ::-webkit-scrollbar-thumb { background: #334155; border-radius: 8px; }
-        ::-webkit-scrollbar-track { background: #0f172a; }
-        @keyframes tickerMove { from { transform: translateX(0); } to { transform: translateX(-50%); } }
-        .ticker-scroll { animation: tickerMove 60s linear infinite; }
-    </style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NOC Wallboard Unificado · Core, Troncales y OLTs</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background-color: #0B1120;
+      color: #F1F5F9;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    }
+
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+
+    .font-mono-clean {
+      font-family: 'JetBrains Mono', monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Superficie plana y sobria unificada para todo el proyecto */
+    .flat-card {
+      background-color: #131C31;
+      border: 1px solid #23304A;
+      border-radius: 8px;
+      min-width: 0;
+      min-height: 0;
+    }
+
+    /* Ficha SFP+ superpuesta con efecto glassmorphism plano */
+    .sfp-glass-card {
+      background: rgba(19, 28, 49, 0.90);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-right: 1px solid rgba(56, 72, 104, 0.70);
+      box-shadow: 6px 0 16px rgba(5, 9, 20, 0.45);
+      min-width: 0;
+      min-height: 0;
+    }
+
+    /* ===================================================================== */
+    /* CONTENEDOR MAESTRO FLEXBOX: 100% DEL VIEWPORT SIN DESBORDES EN TV     */
+    /* ===================================================================== */
+    .noc-shell {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 8px;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    .noc-header {
+      flex: 0 0 42px;
+      height: 42px;
+      overflow: hidden;
+    }
+
+    .noc-stage {
+      flex: 1 1 0;
+      min-height: 0;
+      width: 100%;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .noc-footer {
+      flex: 0 0 32px;
+      height: 32px;
+      overflow: hidden;
+    }
+
+    /* Vistas alternables basadas en Flexbox columna estricto */
+    .view-panel {
+      display: none;
+      width: 100%;
+      height: 100%;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    .view-panel.active {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    /* ===================================================================== */
+    /* LAYOUT VISTA 1: CORE & TRONCALES                                      */
+    /* ===================================================================== */
+    .core-body-grid {
+      flex: 1 1 0;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: minmax(0, 1.85fr) minmax(250px, 1fr);
+      gap: 8px;
+      width: 100%;
+      overflow: hidden;
+    }
+
+    .trunks-stack {
+      display: grid;
+      grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 8px;
+      height: 100%;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    .rb-stack {
+      display: grid;
+      grid-template-rows: repeat(4, minmax(0, 1fr));
+      gap: 6px;
+      height: 100%;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    .sfp-responsive-width {
+      width: clamp(165px, 15vw, 220px);
+      flex: 0 0 clamp(165px, 15vw, 220px);
+    }
+
+    /* ===================================================================== */
+    /* LAYOUT VISTA 2: OLTs & PUERTOS PON (SIEMPRE 4x3 EN TV PANORÁMICA)     */
+    /* ===================================================================== */
+    .olts-kpi-grid {
+      flex: 0 0 auto;
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 8px;
+      width: 100%;
+    }
+
+    .olts-matrix-grid {
+      flex: 1 1 0;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      grid-template-rows: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+      width: 100%;
+      overflow: hidden;
+    }
+
+    /* Solo cambiar a 3x4 en pantallas muy estrechas (tablets verticales) */
+    @media (max-width: 780px) {
+      .olts-matrix-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-template-rows: repeat(4, minmax(0, 1fr));
+      }
+    }
+
+    .pon-grid-8 {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      grid-template-rows: repeat(2, minmax(0, 1fr));
+      gap: 4px;
+      width: 100%;
+      height: 100%;
+      min-height: 0;
+    }
+
+    .pon-grid-16 {
+      display: grid;
+      grid-template-columns: repeat(8, minmax(0, 1fr));
+      grid-template-rows: repeat(2, minmax(0, 1fr));
+      gap: 3px;
+      width: 100%;
+      height: 100%;
+      min-height: 0;
+    }
+
+    /* Selector de vistas en barra superior */
+    .view-switcher {
+      display: inline-flex;
+      align-items: center;
+      background-color: #0B1120;
+      border: 1px solid #23304A;
+      border-radius: 6px;
+      padding: 2px;
+      gap: 2px;
+    }
+
+    .view-tab-btn {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      color: #94A3B8;
+      padding: 4px 10px;
+      border-radius: 4px;
+      border: 1px solid transparent;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.15s ease;
+    }
+
+    .view-tab-btn:hover {
+      color: #F1F5F9;
+      background-color: #131C31;
+    }
+
+    .view-tab-btn.active {
+      color: #38BDF8;
+      background-color: #1B2A44;
+      border-color: rgba(56, 189, 248, 0.35);
+    }
+
+    /* Botones planos de control */
+    .ctrl-btn {
+      background-color: #131C31;
+      border: 1px solid #23304A;
+      color: #CBD5E1;
+      border-radius: 5px;
+      padding: 4px 8px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .ctrl-btn:hover {
+      background-color: #1B2742;
+      border-color: #36496E;
+      color: #F1F5F9;
+    }
+
+    /* Selector temporal segmentado plano en cada gráfica */
+    .time-filter-group {
+      display: inline-flex;
+      align-items: center;
+      background-color: #0B1120;
+      border: 1px solid #23304A;
+      border-radius: 5px;
+      padding: 2px;
+      gap: 2px;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      max-width: 100%;
+    }
+
+    .time-pill {
+      font-size: 9.5px;
+      font-weight: 600;
+      color: #94A3B8;
+      padding: 1.5px 5px;
+      border-radius: 3px;
+      cursor: pointer;
+      white-space: nowrap;
+      border: 1px solid transparent;
+      transition: all 0.15s ease;
+    }
+
+    .time-pill:hover {
+      color: #F1F5F9;
+      background-color: #131C31;
+    }
+
+    .time-pill.active {
+      color: #38BDF8;
+      background-color: #1B2A44;
+      border: 1px solid rgba(56, 189, 248, 0.35);
+    }
+
+    /* Franja inferior de alertas tipo noticiero */
+    @keyframes tickerScroll {
+      0% { transform: translate3d(0, 0, 0); }
+      100% { transform: translate3d(-50%, 0, 0); }
+    }
+
+    .ticker-viewport {
+      overflow: hidden;
+      position: relative;
+      flex: 1 1 0;
+      min-width: 0;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      mask-image: linear-gradient(to right, transparent 0%, #000 16px, #000 calc(100% - 16px), transparent 100%);
+      -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 16px, #000 calc(100% - 16px), transparent 100%);
+    }
+
+    .ticker-track {
+      display: inline-flex;
+      align-items: center;
+      white-space: nowrap;
+      will-change: transform;
+      animation: tickerScroll 36s linear infinite;
+    }
+
+    .ticker-viewport:hover .ticker-track {
+      animation-play-state: paused;
+    }
+  </style>
 </head>
-<body class="bg-surface-950 text-surface-200 h-full overflow-hidden selection:bg-brand-500 selection:text-white">
-    <div id="app" v-cloak>
-        <div class="w-screen h-screen overflow-hidden bg-surface-950 flex items-center justify-center">
-            <div class="stage relative shrink-0" style="width:1920px;height:1080px;transform-origin:center center" :style="stageStyle()">
+<body class="noc-shell">
 
-                <!-- HEADER -->
-                <header class="absolute top-[14px] left-[14px] right-[14px] h-[72px] bg-surface-900/90 rounded-2xl border border-surface-700/60 px-6 flex items-center justify-between shadow-2xl">
-                    <div class="flex items-center gap-4">
-                        <div class="p-2.5 bg-amber-500/20 border border-amber-500/30 rounded-xl text-amber-400">
-                            <svg class="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg>
-                        </div>
-                        <div>
-                            <h1 class="text-2xl font-black text-white tracking-wide uppercase flex items-center gap-3">
-                                VIDANET <span class="text-amber-400">OLTs</span> MONITOR
-                            </h1>
-                            <p class="text-xs text-surface-400 font-medium">ONUs & estado de OLTs por nodo · eventos de fibra (dyingGasp / LOS)</p>
-                        </div>
-                    </div>
+  <!-- ===================================================================== -->
+  <!-- CABECERA OPERATIVA UNIFICADA (ALTURA FIJA 42px, CERO DESBORDES)       -->
+  <!-- ===================================================================== -->
+  <header class="noc-header w-full px-3 bg-[#0E1629] border border-[#1E293B] rounded-lg flex items-center justify-between gap-2 min-w-0">
+    <div class="flex items-center gap-2.5 min-w-0 overflow-hidden">
+      <span class="text-[clamp(12px,1vw,14px)] font-extrabold tracking-wider text-[#F1F5F9] uppercase whitespace-nowrap shrink-0">NOC · WALLBOARD</span>
 
-                    <div class="flex items-center gap-6">
-                        <div class="flex items-center gap-3 bg-surface-950/80 px-4 py-2 rounded-xl border border-surface-800">
-                            <div class="text-center pr-3 border-r border-surface-800">
-                                <div class="text-xs font-semibold text-surface-400 uppercase">Nodos</div>
-                                <div class="text-xl font-black font-mono" :class="loading ? 'text-surface-400' : 'text-emerald-400'">{{ loading ? '--' : nodes.length }}</div>
-                            </div>
-                            <div class="text-center pr-3 border-r border-surface-800">
-                                <div class="text-xs font-semibold text-surface-400 uppercase">OLTs online</div>
-                                <div class="text-xl font-black font-mono" :class="loading ? 'text-surface-400' : 'text-brand-400'">{{ loading ? '--' : onlineOltCount + ' / ' + totalOltCount }}</div>
-                            </div>
-                            <div class="text-center pl-1">
-                                <div class="text-xs font-semibold text-surface-400 uppercase">ONUs online</div>
-                                <div class="text-xl font-black font-mono" :class="loading ? 'text-surface-400' : 'text-white'">{{ loading ? '--' : onlineOnuCount + ' / ' + totalOnuCount }}</div>
-                            </div>
-                        </div>
+      <!-- Botón selector para alternar entre ambos dashboards -->
+      <nav aria-label="Alternar vista de dashboard" class="view-switcher shrink-0">
+        <button id="tab-core" type="button" class="view-tab-btn active">Core &amp; Troncales</button>
+        <button id="tab-olts" type="button" class="view-tab-btn">OLTs &amp; Puertos PON</button>
+      </nav>
 
-                        <div class="text-right">
-                            <div class="text-xl font-black font-mono text-white leading-tight">{{ currentTime }}</div>
-                            <div class="text-xs text-surface-400 uppercase font-semibold tracking-wider">{{ currentDate }}</div>
-                        </div>
+      <!-- Estado global en Core (solo visible si hay espacio suficiente) -->
+      <div id="header-core-status" class="hidden xl:flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#131C31] border border-[#23304A] text-[10.5px] font-medium text-[#CBD5E1] whitespace-nowrap shrink-0">
+        <span id="global-status-dot" class="w-2 h-2 rounded-full bg-[#10B981] shrink-0"></span>
+        <span id="global-status-text">Operativo · Sin pérdidas</span>
+      </div>
 
-                        <div class="flex items-center gap-2 px-3 py-1.5 bg-emerald-500/20 border border-emerald-500/40 rounded-full text-emerald-400 text-xs font-bold uppercase tracking-wider animate-pulse">
-                            <span class="w-2.5 h-2.5 bg-emerald-400 rounded-full"></span>
-                            <span>EN VIVO (15s)</span>
-                        </div>
-                    </div>
-                </header>
-
-                <!-- ROW POR NODO -->
-                <div class="absolute left-[14px] right-[14px] top-[96px] flex flex-col gap-[10px]"
-                     :class="errorMsg ? 'bottom-[126px]' : 'bottom-[64px]'">
-                    <div v-if="!loading && nodes.length === 0"
-                         class="flex-1 flex flex-col items-center justify-center gap-2 rounded-xl border border-red-500/40 bg-red-500/10">
-                        <span class="text-3xl font-black text-red-300 tracking-widest">SIN DATOS</span>
-                        <span class="text-sm text-surface-400">No se pudieron cargar las métricas de las OLTs</span>
-                    </div>
-                    <div v-for="(node, ni) in nodes" :key="node.name"
-                         class="flex-1 flex gap-[10px] min-h-0">
-                        <!-- Etiqueta de nodo -->
-                        <div class="w-[150px] shrink-0 rounded-xl border bg-surface-900/90 flex flex-col items-center justify-center gap-1"
-                             :class="node.up ? 'border-surface-700/60' : 'border-red-500/50'">
-                            <span :class="node.up ? 'bg-emerald-400' : 'bg-red-400'" class="w-2.5 h-2.5 rounded-full border inline-block"></span>
-                            <span class="font-black text-white font-mono text-[13px] text-center leading-tight">{{ node.name }}</span>
-                            <span class="text-[10px] font-mono text-surface-500 text-center leading-tight">{{ node.cabecera }}</span>
-                            <span class="text-[9px] font-mono text-surface-500">{{ node.olts.length }} OLT</span>
-                        </div>
-
-                        <!-- Cards de OLT -->
-                        <div class="flex-1 flex gap-[10px] min-w-0"
-                             :class="node.olts.length > 3 ? 'flex-wrap' : ''">
-                            <div v-for="olt in node.olts" :key="olt.olt_ip"
-                                 class="flex-1 min-w-0 rounded-xl border bg-surface-900/95 p-2.5 flex flex-col"
-                                 :class="olt.up ? 'border-surface-700/60' : 'border-red-500/50'">
-
-                                <!-- Cabecera OLT -->
-                                <div class="flex items-center justify-between gap-2 border-b border-surface-800/70 pb-1.5">
-                                    <div class="min-w-0">
-                                        <div class="flex items-center gap-1.5">
-                                            <span class="font-black text-white font-mono text-[13px] truncate">{{ olt.olt_name }}</span>
-                                            <span :class="olt.up ? 'bg-emerald-400' : 'bg-red-400'" class="w-2 h-2 rounded-full border shrink-0"></span>
-                                        </div>
-                                        <div class="text-[10px] font-mono text-surface-500 truncate">{{ olt.modelo || 'N/D' }} · {{ olt.olt_ip }}</div>
-                                    </div>
-                                    <div class="text-right shrink-0">
-                                        <div class="text-[10px] font-mono text-surface-400">Uptime <span class="text-white font-bold">{{ olt.uptime }}</span></div>
-                                        <div class="text-[10px] font-mono" :class="olt.pctClass">ONUs {{ olt.onlineOnus }} / {{ olt.totalOnus }}</div>
-                                    </div>
-                                </div>
-
-                                <!-- Vitales + trafico -->
-                                <div class="flex gap-2.5 mt-1.5 min-h-0 flex-1">
-                                    <!-- Vitales -->
-                                    <div class="w-[150px] shrink-0 grid grid-cols-1 gap-1.5 content-center">
-                                        <div>
-                                            <div class="flex justify-between text-[10px] text-surface-400"><span>CPU</span><span class="font-bold font-mono" :class="pctClass(olt.cpu, 80, 50)">{{ fmt(olt.cpu) }}</span></div>
-                                            <div class="h-1.5 mt-0.5 bg-surface-800 rounded-full"><div class="h-full rounded-full" :class="barClass(olt.cpu, 80, 50)" :style="{width: bar(olt.cpu)}"></div></div>
-                                        </div>
-                                        <div>
-                                            <div class="flex justify-between text-[10px] text-surface-400"><span>RAM</span><span class="font-bold font-mono" :class="pctClass(olt.memory, 90, 75)">{{ fmt(olt.memory) }}</span></div>
-                                            <div class="h-1.5 mt-0.5 bg-surface-800 rounded-full"><div class="h-full rounded-full" :class="barClass(olt.memory, 90, 75)" :style="{width: bar(olt.memory)}"></div></div>
-                                        </div>
-                                        <div>
-                                            <div class="flex justify-between text-[10px] text-surface-400"><span>Temp</span><span class="font-bold font-mono" :class="tempClass(olt.temperature)">{{ fmtTemp(olt.temperature) }}</span></div>
-                                            <div class="h-1.5 mt-0.5 bg-surface-800 rounded-full"><div class="h-full rounded-full" :class="barClass(olt.temperature, 60, 45)" :style="{width: bar(olt.temperature)}"></div></div>
-                                        </div>
-                                    </div>
-
-                                    <!-- Trafico + sparkline -->
-                                    <div class="flex-1 min-w-0 flex flex-col justify-center gap-1 bg-surface-950/50 rounded-lg border border-surface-800/60 px-2.5 py-1.5">
-                                        <div class="flex items-baseline justify-between">
-                                            <span class="text-[10px] text-surface-500 font-mono uppercase">TRAFICO (GE)</span>
-                                            <div class="text-right">
-                                                <span class="font-mono text-[12px] font-bold text-cyan-400">▼ {{ fmtBps(olt.rx) }}</span>
-                                                <span class="font-mono text-[12px] font-bold text-fuchsia-400 ml-2">▲ {{ fmtBps(olt.tx) }}</span>
-                                            </div>
-                                        </div>
-                                        <svg v-if="olt.sparks.rx.length > 1" class="w-full h-[30px]" preserveAspectRatio="none" :viewBox="'0 0 100 30'">
-                                            <polyline :points="sparkPoints(olt.sparks.rx, 100, 30)" fill="none" stroke="#22d3ee" stroke-width="1.5"/>
-                                            <polyline :points="sparkPoints(olt.sparks.tx, 100, 30)" fill="none" stroke="#e879f9" stroke-width="1.5"/>
-                                        </svg>
-                                        <div v-else class="text-center text-[9px] text-surface-600 py-2">acumulando historia…</div>
-                                    </div>
-
-                                    <!-- ONUs -->
-                                    <div class="w-[110px] shrink-0 bg-surface-950/50 rounded-lg border border-surface-800/60 flex flex-col items-center justify-center px-1">
-                                        <span class="text-[10px] text-surface-500 font-mono uppercase">ONUs</span>
-                                        <div class="font-mono text-[22px] font-black text-white leading-none mt-1">{{ olt.onlineOnus }}<span class="text-surface-500 text-[14px]">/{{ olt.totalOnus }}</span></div>
-                                        <span class="text-[10px] font-mono mt-1" :class="olt.pctClass">{{ olt.onuPct }}% online</span>
-                                    </div>
-                                </div>
-
-                                <!-- Chips PON -->
-                                <div class="mt-1.5 pt-1.5 border-t border-surface-800/70">
-                                    <div class="text-[9px] text-surface-500 font-mono uppercase mb-1">Puertos PON</div>
-                                    <div class="flex flex-wrap gap-[4px]">
-                                        <div v-for="chip in olt.ponChips" :key="chip.port"
-                                             class="px-1.5 py-[2px] rounded border font-mono leading-tight"
-                                             :class="chip.cls" :title="chip.port + ' · ' + chip.online + '/' + chip.total + ' online'">
-                                            <span class="text-[9px] font-bold">{{ chip.short }}</span>
-                                            <span class="text-[8px] opacity-80 ml-1">{{ chip.online }}/{{ chip.total }}</span>
-                                        </div>
-                                        <div v-if="olt.ponChips.length === 0" class="text-[9px] text-surface-600 px-1 py-[2px]">sin datos PON</div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- TICKER ANOMALIAS -->
-                <div class="absolute left-[14px] right-[14px] bottom-[10px] h-[46px] rounded-xl border border-red-500/20 bg-surface-900/90 overflow-hidden shadow-2xl">
-                    <div class="h-full flex items-center">
-                        <div class="shrink-0 self-stretch flex items-center gap-1.5 px-3 bg-red-500/15 border-r border-red-500/20">
-                            <svg class="w-4 h-4 text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-                            <span class="text-xs font-black uppercase text-red-400 tracking-wider">Alertas</span>
-                        </div>
-                        <div class="relative flex-1 h-full overflow-hidden" v-if="tickerEvents.length > 0">
-                            <div class="ticker-scroll absolute inset-y-0 left-0 flex items-center whitespace-nowrap will-change-transform">
-                                <span v-for="(ev, i) in tickerEvents" :key="i"
-                                      class="inline-flex items-center gap-1.5 px-3 text-[11px] font-mono border-r border-surface-700/60">
-                                    <span class="text-surface-500">{{ ev.time }}</span>
-                                    <span class="text-amber-300 font-bold">{{ ev.olt_name }}</span>
-                                    <span>{{ ev.pon_port }}</span>
-                                    <span class="text-surface-400">ONU {{ ev.onu_index }}</span>
-                                    <span :class="ev.anomaly_type === 'alert' ? 'text-red-400 font-bold' : 'text-amber-400 font-bold'">{{ ev.anomaly_type.toUpperCase() }}</span>
-                                    <span class="text-surface-400">{{ ev.desc }}</span>
-                                </span>
-                                <span v-for="(ev, i) in tickerEvents" :key="'b' + i"
-                                      class="inline-flex items-center gap-1.5 px-3 text-[11px] font-mono border-r border-surface-700/60">
-                                    <span class="text-surface-500">{{ ev.time }}</span>
-                                    <span class="text-amber-300 font-bold">{{ ev.olt_name }}</span>
-                                    <span>{{ ev.pon_port }}</span>
-                                    <span class="text-surface-400">ONU {{ ev.onu_index }}</span>
-                                    <span :class="ev.anomaly_type === 'alert' ? 'text-red-400 font-bold' : 'text-amber-400 font-bold'">{{ ev.anomaly_type.toUpperCase() }}</span>
-                                    <span class="text-surface-400">{{ ev.desc }}</span>
-                                </span>
-                            </div>
-                        </div>
-                        <div v-else class="flex-1 h-full flex items-center justify-center">
-                            <span class="text-xs text-surface-500 font-mono italic">Sin alertas recientes</span>
-                        </div>
-                        <span class="shrink-0 px-3 text-[11px] font-mono text-surface-400">{{ tickerEvents.length }} eventos</span>
-                    </div>
-                </div>
-                <!-- BANNER DE ERROR / 401 -->
-                <div v-if="errorMsg" class="absolute bottom-[70px] left-1/2 -translate-x-1/2 z-50 flex items-center gap-4 bg-red-500/20 border border-red-500/50 text-red-200 px-5 py-2.5 rounded-xl text-sm font-bold shadow-2xl max-w-[1500px]">
-                    <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                    <span>{{ errorMsg }}</span>
-                    <button v-if="authBlocked" @click="connectWithKey" class="shrink-0 px-3 py-1 rounded-lg bg-red-500/30 border border-red-400/50 hover:bg-red-500/50 text-red-100 text-xs font-black uppercase tracking-wider">Conectar</button>
-                </div>
-            </div>
-        </div>
+      <!-- Leyenda compacta en 1 sola línea para OLTs (nunca hace wrap vertical) -->
+      <div id="header-olt-legend" class="hidden items-center gap-2.5 px-2 py-0.5 rounded bg-[#131C31] border border-[#23304A] text-[10px] font-semibold whitespace-nowrap shrink-0">
+        <span class="flex items-center gap-1 text-[#10B981]"><span class="w-1.5 h-1.5 rounded-full bg-[#10B981]"></span>Online</span>
+        <span class="flex items-center gap-1 text-[#F59E0B]"><span class="w-1.5 h-1.5 rounded-full bg-[#F59E0B]"></span>DyingGasp</span>
+        <span class="flex items-center gap-1 text-[#EF4444]"><span class="w-1.5 h-1.5 rounded-full bg-[#EF4444]"></span>Offline/LOS</span>
+        <span class="flex items-center gap-1 text-[#A855F7]"><span class="w-1.5 h-1.5 rounded-full bg-[#A855F7]"></span>Otros</span>
+      </div>
     </div>
 
-    <script>
-        const { createApp, ref, onMounted, computed } = Vue;
+    <div class="flex items-center gap-1.5 shrink-0">
+      <!-- Controles de simulación para Core & Troncales -->
+      <div id="controls-core" class="flex items-center gap-1">
+        <button id="btn-sim-fault" type="button" class="ctrl-btn">Simular Fallo</button>
+        <button id="btn-sim-load" type="button" class="ctrl-btn">Simular Carga</button>
+        <button id="btn-reset-normal" type="button" class="ctrl-btn">Normal</button>
+      </div>
 
-        function getApiKey() {
-            const c = document.cookie.match(/(?:^|;\s*)vidanet_api_key=([^;]+)/);
-            return localStorage.getItem('api_key') || (c ? decodeURIComponent(c[1]) : '');
-        }
-        function saveApiKey(k) {
-            localStorage.setItem('api_key', k);
-            document.cookie = 'vidanet_api_key=' + encodeURIComponent(k) + '; path=/; max-age=31536000; SameSite=Lax';
-        }
-        function clearApiKey() {
-            localStorage.removeItem('api_key');
-            document.cookie = 'vidanet_api_key=; path=/; max-age=0; SameSite=Lax';
-        }
-        let apiPromptLock = null;
-        function promptForKey(force = false) {
-            if (!force && getApiKey()) return Promise.resolve(getApiKey());
-            if (apiPromptLock) return apiPromptLock;
-            apiPromptLock = new Promise((resolve) => {
-                setTimeout(() => {
-                    const key = window.prompt('Ingresa la API Key del sistema (confirmar y presionar Enter):');
-                    if (key && key.trim()) { saveApiKey(key.trim()); resolve(key.trim()); }
-                    else { resolve(''); }
-                    apiPromptLock = null;
-                }, 50);
-            });
-            return apiPromptLock;
-        }
-        async function apiFetch(url, opts = {}) {
-            let key = getApiKey();
-            // No prompt up-front: try first and only ask for the key on 401.
-            // The TV dashboard endpoints are authorized without a key for
-            // the configured no-auth IP; everything else still 401s.
-            const headers = { ...(opts.headers || {}), 'Content-Type': 'application/json' };
-            if (key) headers['X-API-Key'] = key;
-            opts.headers = headers;
-            const res = await fetch(url, opts);
-            if (res.status === 401) {
-                // The stored key was rejected (or this network is not on the TV
-                // allow-list). Do NOT open a blocking prompt here: on a TV
-                // there is nobody to type a key, and a blocked prompt would
-                // freeze the whole refresh cycle.
-                clearApiKey();
-                const err = new Error('HTTP 401 — origen no autorizado');
-                err.status = 401;
-                throw err;
+      <!-- Controles de simulación para OLTs & Puertos PON -->
+      <div id="controls-olts" class="hidden items-center gap-1">
+        <button id="btn-sim-pon-fault" type="button" class="ctrl-btn">Corte PON</button>
+        <button id="btn-sim-dyinggasp" type="button" class="ctrl-btn">DyingGasp</button>
+        <button id="btn-sim-pon-normal" type="button" class="ctrl-btn">Normal</button>
+      </div>
+
+      <div class="h-4 w-[1px] bg-[#23304A] mx-0.5"></div>
+      <div id="live-clock" class="font-mono-clean text-[clamp(12.5px,1.1vw,16px)] font-bold text-[#F1F5F9] tracking-wider whitespace-nowrap">
+        00:00:00
+      </div>
+    </div>
+  </header>
+
+  <!-- ===================================================================== -->
+  <!-- CONTENEDOR CENTRAL DE VISTAS ALTERNABLES                              -->
+  <!-- ===================================================================== -->
+  <div class="noc-stage">
+
+    <!-- =================================================================== -->
+    <!-- VISTA 1: CORE, ROUTERBOARDS, TRONCALES SFP+ Y SYSLOG COMPACTO       -->
+    <!-- =================================================================== -->
+    <main id="view-core" class="view-panel active">
+
+      <!-- FILA 1: SYSLOG EN VIVO COMPACTO (3 LÍNEAS MÁXIMO) -->
+      <section aria-label="Syslog en Vivo" class="flat-card px-2.5 py-1.5 flex flex-col gap-0.5 shrink-0">
+        <div class="flex items-center justify-between gap-2 pb-0.5 border-b border-[#1E293B]">
+          <div class="flex items-center gap-1.5">
+            <span class="w-1.5 h-1.5 rounded-full bg-[#10B981]"></span>
+            <span class="text-[10px] font-bold tracking-wider text-[#F1F5F9] uppercase">SYSLOG EN VIVO</span>
+          </div>
+          <span class="font-mono-clean text-[9px] text-[#64748B]">UDP 514 · ÚLTIMOS EVENTOS</span>
+        </div>
+        <div id="syslog-list" class="font-mono-clean text-[10px] leading-tight flex flex-col gap-0.5">
+          <!-- Renderizado dinámicamente por JS -->
+        </div>
+      </section>
+
+      <!-- FILA 2: TRONCALES + FICHAS SFP+ (IZQUIERDA) Y 4 ROUTERBOARDS (DERECHA) -->
+      <section class="core-body-grid">
+
+        <!-- COLUMNA IZQUIERDA: 2 TRONCALES CON FICHAS SFP+ GLASS SUPERPUESTAS -->
+        <div class="trunks-stack">
+
+          <!-- TRONCAL 01 -->
+          <article class="flat-card flex items-stretch overflow-hidden min-h-0">
+            <!-- Ficha SFP+ 01 superpuesta -->
+            <div id="sfp1-card" class="sfp-glass-card sfp-responsive-width z-10 p-2.5 flex flex-col justify-between">
+              <div class="flex items-start justify-between gap-1.5">
+                <div class="min-w-0">
+                  <div class="text-[10.5px] font-extrabold tracking-wide text-[#F1F5F9] truncate">SFP+ 01 · CARRIER A</div>
+                  <div class="font-mono-clean text-[9px] text-[#94A3B8] truncate">sfp-sfpplus1 · 10G LR</div>
+                </div>
+                <span id="sfp1-dot" class="w-2 h-2 rounded-full bg-[#10B981] shrink-0 mt-0.5"></span>
+              </div>
+
+              <div class="my-auto">
+                <div class="text-[9px] font-semibold tracking-wider text-[#94A3B8] uppercase">POTENCIA RX</div>
+                <div class="flex items-baseline gap-1">
+                  <span id="sfp1-rx" class="tabular-nums text-[clamp(22px,2.2vw,34px)] font-bold tracking-tight leading-none text-[#F1F5F9]">-3.4</span>
+                  <span class="text-[10.5px] font-semibold text-[#94A3B8]">dBm</span>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-3 gap-1 pt-1.5 border-t border-[#23304A]/80 text-[9.5px]">
+                <div>
+                  <div class="text-[8px] text-[#64748B] font-semibold">TX</div>
+                  <div id="sfp1-tx" class="font-mono-clean font-bold text-[#CBD5E1] whitespace-nowrap">+1.9 dBm</div>
+                </div>
+                <div>
+                  <div class="text-[8px] text-[#64748B] font-semibold">TEMP</div>
+                  <div id="sfp1-temp" class="font-mono-clean font-bold text-[#CBD5E1]">36°C</div>
+                </div>
+                <div>
+                  <div class="text-[8px] text-[#64748B] font-semibold">VOLT</div>
+                  <div id="sfp1-volt" class="font-mono-clean font-bold text-[#CBD5E1]">3.31V</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Gráfica Troncal 01 -->
+            <div class="flex-1 min-w-0 min-h-0 p-2.5 flex flex-col gap-1">
+              <!-- Fila superior: Título + RX/TX en una sola línea -->
+              <div class="flex items-center justify-between gap-2 shrink-0">
+                <h2 class="text-[clamp(11px,0.9vw,13.5px)] font-extrabold tracking-wide text-[#F1F5F9] uppercase truncate">TRONCAL 01 · TRÁNSITO IP</h2>
+                <div class="flex items-center gap-3 font-mono-clean text-[clamp(10.5px,0.85vw,12.5px)] shrink-0 whitespace-nowrap">
+                  <span class="flex items-center gap-1 text-[#CBD5E1]"><span class="w-2 h-2 rounded-full bg-[#38BDF8]"></span>RX <strong id="trunk1-rx" class="text-[#F1F5F9]">6.92 Gbps</strong></span>
+                  <span class="flex items-center gap-1 text-[#CBD5E1]"><span class="w-2 h-2 rounded-full bg-[#F59E0B]"></span>TX <strong id="trunk1-tx" class="text-[#F1F5F9]">2.15 Gbps</strong></span>
+                </div>
+              </div>
+
+              <!-- Fila de filtros de tiempo (1 sola fila compacta) -->
+              <div class="flex items-center shrink-0">
+                <div class="time-filter-group" data-trunk="1">
+                  <button type="button" class="time-pill active" data-range="12h">12h</button>
+                  <button type="button" class="time-pill" data-range="24h">24h</button>
+                  <button type="button" class="time-pill" data-range="3d">3d</button>
+                  <button type="button" class="time-pill" data-range="7d">7d</button>
+                  <button type="button" class="time-pill" data-range="15d">15d</button>
+                  <button type="button" class="time-pill" data-range="1m">1m</button>
+                  <button type="button" class="time-pill" data-range="3m">3m</button>
+                  <button type="button" class="time-pill" data-range="12m">12m</button>
+                </div>
+              </div>
+
+              <!-- Contenedor de gráfica con altura garantizada -->
+              <div class="flex-1 min-h-0 w-full relative">
+                <svg id="chart-trunk-1" viewBox="0 0 640 150" preserveAspectRatio="none" class="w-full h-full block"></svg>
+              </div>
+            </div>
+          </article>
+
+          <!-- TRONCAL 02 -->
+          <article class="flat-card flex items-stretch overflow-hidden min-h-0">
+            <!-- Ficha SFP+ 02 superpuesta -->
+            <div id="sfp2-card" class="sfp-glass-card sfp-responsive-width z-10 p-2.5 flex flex-col justify-between">
+              <div class="flex items-start justify-between gap-1.5">
+                <div class="min-w-0">
+                  <div class="text-[10.5px] font-extrabold tracking-wide text-[#F1F5F9] truncate">SFP+ 02 · CARRIER B</div>
+                  <div class="font-mono-clean text-[9px] text-[#94A3B8] truncate">sfp-sfpplus2 · 10G LR</div>
+                </div>
+                <span id="sfp2-dot" class="w-2 h-2 rounded-full bg-[#10B981] shrink-0 mt-0.5"></span>
+              </div>
+
+              <div class="my-auto">
+                <div class="text-[9px] font-semibold tracking-wider text-[#94A3B8] uppercase">POTENCIA RX</div>
+                <div class="flex items-baseline gap-1">
+                  <span id="sfp2-rx" class="tabular-nums text-[clamp(22px,2.2vw,34px)] font-bold tracking-tight leading-none text-[#F1F5F9]">-4.1</span>
+                  <span class="text-[10.5px] font-semibold text-[#94A3B8]">dBm</span>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-3 gap-1 pt-1.5 border-t border-[#23304A]/80 text-[9.5px]">
+                <div>
+                  <div class="text-[8px] text-[#64748B] font-semibold">TX</div>
+                  <div id="sfp2-tx" class="font-mono-clean font-bold text-[#CBD5E1] whitespace-nowrap">+1.6 dBm</div>
+                </div>
+                <div>
+                  <div class="text-[8px] text-[#64748B] font-semibold">TEMP</div>
+                  <div id="sfp2-temp" class="font-mono-clean font-bold text-[#CBD5E1]">38°C</div>
+                </div>
+                <div>
+                  <div class="text-[8px] text-[#64748B] font-semibold">VOLT</div>
+                  <div id="sfp2-volt" class="font-mono-clean font-bold text-[#CBD5E1]">3.30V</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Gráfica Troncal 02 -->
+            <div class="flex-1 min-w-0 min-h-0 p-2.5 flex flex-col gap-1">
+              <!-- Fila superior: Título + RX/TX en una sola línea -->
+              <div class="flex items-center justify-between gap-2 shrink-0">
+                <h2 class="text-[clamp(11px,0.9vw,13.5px)] font-extrabold tracking-wide text-[#F1F5F9] uppercase truncate">TRONCAL 02 · PEERING &amp; CDN</h2>
+                <div class="flex items-center gap-3 font-mono-clean text-[clamp(10.5px,0.85vw,12.5px)] shrink-0 whitespace-nowrap">
+                  <span class="flex items-center gap-1 text-[#CBD5E1]"><span class="w-2 h-2 rounded-full bg-[#38BDF8]"></span>RX <strong id="trunk2-rx" class="text-[#F1F5F9]">3.96 Gbps</strong></span>
+                  <span class="flex items-center gap-1 text-[#CBD5E1]"><span class="w-2 h-2 rounded-full bg-[#F59E0B]"></span>TX <strong id="trunk2-tx" class="text-[#F1F5F9]">1.53 Gbps</strong></span>
+                </div>
+              </div>
+
+              <!-- Fila de filtros de tiempo (1 sola fila compacta) -->
+              <div class="flex items-center shrink-0">
+                <div class="time-filter-group" data-trunk="2">
+                  <button type="button" class="time-pill active" data-range="12h">12h</button>
+                  <button type="button" class="time-pill" data-range="24h">24h</button>
+                  <button type="button" class="time-pill" data-range="3d">3d</button>
+                  <button type="button" class="time-pill" data-range="7d">7d</button>
+                  <button type="button" class="time-pill" data-range="15d">15d</button>
+                  <button type="button" class="time-pill" data-range="1m">1m</button>
+                  <button type="button" class="time-pill" data-range="3m">3m</button>
+                  <button type="button" class="time-pill" data-range="12m">12m</button>
+                </div>
+              </div>
+
+              <!-- Contenedor de gráfica con altura garantizada -->
+              <div class="flex-1 min-h-0 w-full relative">
+                <svg id="chart-trunk-2" viewBox="0 0 640 150" preserveAspectRatio="none" class="w-full h-full block"></svg>
+              </div>
+            </div>
+          </article>
+
+        </div>
+
+        <!-- COLUMNA DERECHA: 4 ROUTERBOARDS -->
+        <aside id="rb-grid" aria-label="Estado de RouterBoards" class="rb-stack">
+          <!-- Renderizado dinámicamente por JS -->
+        </aside>
+
+      </section>
+    </main>
+
+    <!-- =================================================================== -->
+    <!-- VISTA 2: OLTs Y CONEXIONES ACTIVAS POR PUERTO PON                   -->
+    <!-- =================================================================== -->
+    <main id="view-olts" class="view-panel">
+
+      <!-- FILA 1: KPIs GENERALES COMPACTOS (SIN SALTOS DE LÍNEA) -->
+      <section aria-label="Resumen General de Ocupación y ONUs" class="olts-kpi-grid">
+        <div class="flat-card px-2.5 py-1.5 flex flex-col justify-between gap-1">
+          <div class="flex items-center justify-between gap-1">
+            <span class="text-[9.5px] font-semibold tracking-wider text-[#94A3B8] uppercase truncate">OCUPACIÓN TOTAL</span>
+            <span id="kpi-occ-fraction" class="font-mono-clean text-[9.5px] text-[#94A3B8] whitespace-nowrap">4,758 / 5,632</span>
+          </div>
+          <div class="flex items-baseline justify-between gap-1">
+            <span id="kpi-occ-percent" class="tabular-nums text-[clamp(16px,1.35vw,21px)] font-extrabold text-[#38BDF8] leading-none whitespace-nowrap">84.5%</span>
+            <span class="text-[9.5px] text-[#94A3B8] truncate">Capacidad PON</span>
+          </div>
+          <div class="w-full h-1 bg-[#0B1120] rounded-full overflow-hidden">
+            <div id="kpi-occ-bar" class="h-full bg-[#38BDF8] rounded-full transition-all duration-500" style="width: 84.5%"></div>
+          </div>
+        </div>
+
+        <div class="flat-card px-2.5 py-1.5 flex flex-col justify-between gap-1">
+          <div class="flex items-center justify-between gap-1">
+            <span class="text-[9.5px] font-semibold tracking-wider text-[#94A3B8] uppercase truncate">ONUs ONLINE</span>
+            <span class="w-2 h-2 rounded-full bg-[#10B981] shrink-0"></span>
+          </div>
+          <div class="flex items-baseline justify-between gap-1">
+            <span id="kpi-onus-online" class="tabular-nums text-[clamp(16px,1.35vw,21px)] font-extrabold text-[#10B981] leading-none whitespace-nowrap">4,737</span>
+            <span id="kpi-onus-online-pct" class="font-mono-clean text-[10px] font-semibold text-[#10B981] whitespace-nowrap">99.6%</span>
+          </div>
+        </div>
+
+        <div class="flat-card px-2.5 py-1.5 flex flex-col justify-between gap-1">
+          <div class="flex items-center justify-between gap-1">
+            <span class="text-[9.5px] font-semibold tracking-wider text-[#94A3B8] uppercase truncate">ONUs OFFLINE / LOS</span>
+            <span class="w-2 h-2 rounded-full bg-[#EF4444] shrink-0"></span>
+          </div>
+          <div class="flex items-baseline justify-between gap-1">
+            <span id="kpi-onus-offline" class="tabular-nums text-[clamp(16px,1.35vw,21px)] font-extrabold text-[#EF4444] leading-none whitespace-nowrap">21</span>
+            <span id="kpi-onus-dying" class="font-mono-clean text-[10px] font-semibold text-[#F59E0B] whitespace-nowrap">4 DyingGasp</span>
+          </div>
+        </div>
+
+        <div id="kpi-cut-card" class="flat-card px-2.5 py-1.5 flex flex-col justify-between gap-1">
+          <div class="flex items-center justify-between gap-1">
+            <span class="text-[9.5px] font-semibold tracking-wider text-[#94A3B8] uppercase truncate">POSIBLES CORTES PON</span>
+            <span id="kpi-cut-dot" class="w-2 h-2 rounded-full bg-[#10B981] shrink-0"></span>
+          </div>
+          <div class="flex items-baseline justify-between gap-1">
+            <span id="kpi-pon-cuts" class="tabular-nums text-[clamp(16px,1.35vw,21px)] font-extrabold text-[#F1F5F9] leading-none whitespace-nowrap">0</span>
+            <span id="kpi-pon-cuts-label" class="font-mono-clean text-[10px] text-[#10B981] whitespace-nowrap">Sin cortes</span>
+          </div>
+        </div>
+
+        <div class="flat-card px-2.5 py-1.5 flex flex-col justify-between gap-1">
+          <span class="text-[9.5px] font-semibold tracking-wider text-[#94A3B8] uppercase truncate">OLTs / PUERTOS PON</span>
+          <div class="flex items-baseline justify-between gap-1">
+            <span id="kpi-olts-online" class="tabular-nums text-[clamp(16px,1.35vw,21px)] font-extrabold text-[#F1F5F9] leading-none whitespace-nowrap">11 / 11</span>
+            <span id="kpi-pon-ports" class="font-mono-clean text-[10px] text-[#94A3B8] whitespace-nowrap">144/144 PON</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- FILA 2: MATRIZ 4x3 DE LAS 11 OLTs + DIAGNÓSTICO -->
+      <section id="olts-pon-matrix" aria-label="Matriz de OLTs y Puertos PON" class="olts-matrix-grid">
+        <!-- Renderizado dinámicamente por JS -->
+      </section>
+
+    </main>
+
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- FRANJA INFERIOR UNIFICADA TIPO NOTICIERO · ALERTAS ACTIVAS            -->
+  <!-- ===================================================================== -->
+  <footer aria-label="Franja de Alertas Activas" class="noc-footer w-full bg-[#0E1629] border border-[#1E293B] rounded-lg flex items-center overflow-hidden">
+    <div class="h-full px-2.5 bg-[#131C31] border-r border-[#23304A] flex items-center gap-1.5 shrink-0 z-10">
+      <span id="ticker-dot" class="w-2 h-2 rounded-full bg-[#F59E0B]"></span>
+      <span id="ticker-title" class="text-[10.5px] font-bold tracking-wider uppercase text-[#F1F5F9] whitespace-nowrap">ALERTAS CORE</span>
+      <span id="alert-count" class="tabular-nums px-1.5 rounded bg-[#0B1120] border border-[#23304A] text-[10.5px] font-bold text-[#F59E0B]">2</span>
+    </div>
+
+    <div class="ticker-viewport">
+      <div id="alerts-ticker-track" class="ticker-track">
+        <!-- Ítems generados dinámicamente según la vista activa -->
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    // =========================================================================
+    // ESTADO GLOBAL Y ALTERNANCIA DE VISTAS
+    // =========================================================================
+    let activeView = 'core'; // 'core' | 'olts'
+    let isFaultSimulated = false;
+    let isLoadSimulated = false;
+    let isPonFaultSimulated = false;
+    let isDyingGaspSimulated = false;
+
+    function formatClock(date = new Date()) {
+      return [
+        String(date.getHours()).padStart(2, '0'),
+        String(date.getMinutes()).padStart(2, '0'),
+        String(date.getSeconds()).padStart(2, '0')
+      ].join(':');
+    }
+
+    function updateClock() {
+      const el = document.getElementById('live-clock');
+      if (el) el.textContent = formatClock();
+    }
+
+    function switchView(targetView) {
+      activeView = targetView;
+
+      const viewCore = document.getElementById('view-core');
+      const viewOlts = document.getElementById('view-olts');
+      const tabCore = document.getElementById('tab-core');
+      const tabOlts = document.getElementById('tab-olts');
+      const controlsCore = document.getElementById('controls-core');
+      const controlsOlts = document.getElementById('controls-olts');
+      const headerCoreStatus = document.getElementById('header-core-status');
+      const headerOltLegend = document.getElementById('header-olt-legend');
+
+      if (targetView === 'core') {
+        viewCore.classList.add('active');
+        viewOlts.classList.remove('active');
+        tabCore.classList.add('active');
+        tabOlts.classList.remove('active');
+        controlsCore.classList.remove('hidden');
+        controlsCore.classList.add('flex');
+        controlsOlts.classList.add('hidden');
+        controlsOlts.classList.remove('flex');
+        headerCoreStatus.classList.add('xl:flex');
+        headerOltLegend.classList.add('hidden');
+        headerOltLegend.classList.remove('xl:flex');
+
+        drawTrunkChart('chart-trunk-1', trunk1State);
+        drawTrunkChart('chart-trunk-2', trunk2State);
+        renderCoreAlerts();
+      } else {
+        viewCore.classList.remove('active');
+        viewOlts.classList.add('active');
+        tabCore.classList.remove('active');
+        tabOlts.classList.add('active');
+        controlsCore.classList.add('hidden');
+        controlsCore.classList.remove('flex');
+        controlsOlts.classList.remove('hidden');
+        controlsOlts.classList.add('flex');
+        headerCoreStatus.classList.remove('xl:flex');
+        headerOltLegend.classList.remove('hidden');
+        headerOltLegend.classList.add('xl:flex');
+
+        renderOltsPonMatrix();
+      }
+    }
+
+    // =========================================================================
+    // MÓDULO 1: CORE, ROUTERBOARDS, TRONCALES SFP+ Y SYSLOG
+    // =========================================================================
+    const timeRangeConfigs = {
+      '12h':  { labels: ['-12h', '-9h', '-6h', '-3h', 'Ahora'], base1: 6.8, base2: 3.9, amp: 0.7 },
+      '24h':  { labels: ['-24h', '-18h', '-12h', '-6h', 'Ahora'], base1: 6.5, base2: 3.8, amp: 1.1 },
+      '3d':   { labels: ['Día 1', 'Día 2', 'Día 3', 'Hoy'], base1: 6.4, base2: 3.7, amp: 1.2 },
+      '7d':   { labels: ['Lun', 'Mié', 'Vie', 'Dom', 'Hoy'], base1: 6.2, base2: 3.6, amp: 1.3 },
+      '15d':  { labels: ['-15d', '-10d', '-5d', 'Hoy'], base1: 6.1, base2: 3.5, amp: 1.4 },
+      '1m':   { labels: ['Sem 1', 'Sem 2', 'Sem 3', 'Sem 4'], base1: 6.0, base2: 3.5, amp: 1.5 },
+      '3m':   { labels: ['Mes 1', 'Mes 2', 'Mes 3'], base1: 5.8, base2: 3.4, amp: 1.6 },
+      '12m':  { labels: ['Ene', 'Abr', 'Jul', 'Oct', 'Dic'], base1: 5.5, base2: 3.2, amp: 1.8 }
+    };
+
+    function buildSeries(baseVal, amp, points = 32) {
+      const arr = [];
+      for (let i = 0; i < points; i++) {
+        const wave = Math.sin(i * 0.35) * amp * 0.45 + Math.cos(i * 0.18) * amp * 0.3;
+        const noise = (Math.random() - 0.5) * 0.25;
+        arr.push(Math.max(0.4, Math.min(9.6, baseVal + wave + noise)));
+      }
+      return arr;
+    }
+
+    const trunk1State = {
+      range: '12h',
+      labels: timeRangeConfigs['12h'].labels,
+      rx: buildSeries(6.9, 0.7),
+      tx: buildSeries(2.1, 0.35)
+    };
+
+    const trunk2State = {
+      range: '12h',
+      labels: timeRangeConfigs['12h'].labels,
+      rx: buildSeries(3.9, 0.6),
+      tx: buildSeries(1.5, 0.3)
+    };
+
+    const routerBoards = [
+      { name: 'CCR2116-CORE-01', ip: '10.255.0.1 · 64d', cpuBase: 23, ramBase: 38, tempBase: 43, extraLabel: 'PSU', extraVal: '24.1V' },
+      { name: 'CCR1036-BGP-02', ip: '10.255.0.2 · 41d', cpuBase: 33, ramBase: 44, tempBase: 47, extraLabel: 'BGP', extraVal: '4/4 UP' },
+      { name: 'CCR2004-PPPOE-03', ip: '10.255.0.3 · 19d', cpuBase: 47, ramBase: 52, tempBase: 45, extraLabel: 'PPPoE', extraVal: '1,842', loadAffected: true },
+      { name: 'RB5009-NODO-SUR', ip: '10.255.1.14 · 12d', cpuBase: 19, ramBase: 29, tempBase: 39, extraLabel: 'PoE', extraVal: '24.0V' }
+    ];
+
+    const baseCoreAlerts = [
+      { level: 'WARN', host: 'CCR1036-BGP-02', desc: 'Jitter elevado en Peer BGP-2 (+14 ms)', time: 'Hace 4m' },
+      { level: 'WARN', host: 'CCR2116-CORE-01', desc: 'Temperatura de módulo óptico sfp-sfpplus1 en 44°C', time: 'Hace 11m' }
+    ];
+
+    const syslogEntries = [
+      { ts: formatClock(), host: 'CCR2116-CORE-01', facility: 'system,info', msg: 'Sincronización NTP con stratum-1 verificada (offset +0.3ms)' },
+      { ts: formatClock(), host: 'CCR2116-CORE-01', facility: 'interface,info', msg: 'sfp-sfpplus1 link up 10Gbps Full Duplex · RX -3.4 dBm' },
+      { ts: formatClock(), host: 'CCR1036-BGP-02', facility: 'bgp,info', msg: 'Sesión BGP Carrier A establecida · 952,410 prefijos IPv4' }
+    ];
+
+    // Tarjetas de RouterBoards ultra-limpias y proporcionadas para que las 4 siempre quepan completas
+    function renderRouterBoards() {
+      const container = document.getElementById('rb-grid');
+      if (!container) return;
+
+      container.innerHTML = routerBoards.map(rb => {
+        const isHighLoad = isLoadSimulated && rb.loadAffected;
+        const cpu = isHighLoad
+          ? Math.min(94, 84 + Math.round(Math.random() * 6))
+          : Math.max(8, rb.cpuBase + Math.round((Math.random() - 0.5) * 4));
+        const ram = Math.max(15, rb.ramBase + Math.round((Math.random() - 0.5) * 2));
+        const temp = isHighLoad ? rb.tempBase + 11 : rb.tempBase;
+
+        const cardBorder = isHighLoad ? 'border-[#F59E0B]/70' : 'border-[#23304A]';
+        const cpuTextClass = isHighLoad ? 'text-[#F59E0B]' : 'text-[#F1F5F9]';
+        const cpuBarColor = isHighLoad ? 'bg-[#F59E0B]' : 'bg-[#38BDF8]';
+
+        return `
+          <article class="flat-card ${cardBorder} px-2.5 py-1.5 flex flex-col justify-between gap-1 overflow-hidden">
+            <div class="flex items-center justify-between gap-2 pb-1 border-b border-[#1E293B] shrink-0">
+              <div class="flex items-baseline gap-2 min-w-0">
+                <h2 class="text-[clamp(11px,0.9vw,13.5px)] font-extrabold text-[#F1F5F9] tracking-tight truncate">${rb.name}</h2>
+                <span class="font-mono-clean text-[9px] text-[#94A3B8] truncate hidden sm:inline">${rb.ip}</span>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                <span class="w-1.5 h-1.5 rounded-full ${isHighLoad ? 'bg-[#F59E0B]' : 'bg-[#10B981]'}"></span>
+                <span class="text-[10px] font-semibold ${isHighLoad ? 'text-[#F59E0B]' : 'text-[#CBD5E1]'}">${isHighLoad ? 'Carga' : 'Online'}</span>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3 my-auto">
+              <div>
+                <div class="flex items-baseline justify-between mb-0.5">
+                  <span class="text-[9px] font-semibold tracking-wider text-[#94A3B8] uppercase">CPU</span>
+                  <span class="tabular-nums text-[clamp(14px,1.2vw,18px)] font-bold ${cpuTextClass} leading-none">${cpu}%</span>
+                </div>
+                <div class="w-full h-1.5 bg-[#0B1120] rounded-full overflow-hidden">
+                  <div class="h-full ${cpuBarColor} rounded-full transition-all duration-500" style="width: ${cpu}%"></div>
+                </div>
+              </div>
+              <div>
+                <div class="flex items-baseline justify-between mb-0.5">
+                  <span class="text-[9px] font-semibold tracking-wider text-[#94A3B8] uppercase">RAM</span>
+                  <span class="tabular-nums text-[clamp(14px,1.2vw,18px)] font-bold text-[#F1F5F9] leading-none">${ram}%</span>
+                </div>
+                <div class="w-full h-1.5 bg-[#0B1120] rounded-full overflow-hidden">
+                  <div class="h-full bg-[#64748B] rounded-full transition-all duration-500" style="width: ${ram}%"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="flex items-center justify-between pt-1 border-t border-[#1E293B] text-[10px] shrink-0">
+              <span class="text-[#94A3B8] font-medium">TEMP <strong class="tabular-nums text-[#F1F5F9] font-semibold ml-0.5">${temp}°C</strong></span>
+              <span class="text-[#94A3B8] font-medium">${rb.extraLabel} <strong class="tabular-nums text-[#F1F5F9] font-semibold ml-0.5">${rb.extraVal}</strong></span>
+            </div>
+          </article>
+        `;
+      }).join('');
+    }
+
+    function drawTrunkChart(svgId, state) {
+      const svg = document.getElementById(svgId);
+      if (!svg) return;
+
+      const width = 640;
+      const height = 150;
+      const padLeft = 30;
+      const padRight = 10;
+      const padTop = 8;
+      const padBottom = 18;
+      const plotW = width - padLeft - padRight;
+      const plotH = height - padTop - padBottom;
+      const maxGbps = 10;
+
+      const levels = [
+        { val: 10, label: '10G' },
+        { val: 5,  label: '5G' },
+        { val: 0,  label: '0G' }
+      ];
+
+      let html = '';
+
+      levels.forEach(lvl => {
+        const y = (padTop + plotH - (lvl.val / maxGbps) * plotH).toFixed(1);
+        const stroke = lvl.val === 0 ? '#2A3956' : '#1B2740';
+        html += `<line x1="${padLeft}" y1="${y}" x2="${padLeft + plotW}" y2="${y}" stroke="${stroke}" stroke-width="1" />`;
+        html += `<text x="${padLeft - 5}" y="${y}" fill="#64748B" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600" text-anchor="end" dominant-baseline="middle">${lvl.label}</text>`;
+      });
+
+      if (state.labels && state.labels.length > 1) {
+        state.labels.forEach((lbl, idx) => {
+          const ratio = idx / (state.labels.length - 1);
+          const x = (padLeft + ratio * plotW).toFixed(1);
+          const anchor = idx === 0 ? 'start' : (idx === state.labels.length - 1 ? 'end' : 'middle');
+          html += `<text x="${x}" y="${padTop + plotH + 13}" fill="#64748B" font-family="JetBrains Mono, monospace" font-size="10" font-weight="500" text-anchor="${anchor}">${lbl}</text>`;
+        });
+      }
+
+      function buildSeriesSvg(values, strokeColor, fillColor) {
+        if (!values || values.length < 2) return '';
+        const stepX = plotW / (values.length - 1);
+        const coords = values.map((v, i) => {
+          const x = (padLeft + i * stepX).toFixed(1);
+          const y = (padTop + plotH - (Math.max(0, Math.min(maxGbps, v)) / maxGbps) * plotH).toFixed(1);
+          return `${x},${y}`;
+        });
+
+        const linePoints = coords.join(' ');
+        const areaPoints = `${linePoints} ${(padLeft + plotW).toFixed(1)},${(padTop + plotH).toFixed(1)} ${padLeft},${(padTop + plotH).toFixed(1)}`;
+        const lastCoord = coords[coords.length - 1].split(',');
+
+        return `
+          <polygon points="${areaPoints}" fill="${fillColor}" />
+          <polyline points="${linePoints}" fill="none" stroke="${strokeColor}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+          <circle cx="${lastCoord[0]}" cy="${lastCoord[1]}" r="3.6" fill="${strokeColor}" />
+        `;
+      }
+
+      html += buildSeriesSvg(state.rx, '#38BDF8', 'rgba(56, 189, 248, 0.12)');
+      html += buildSeriesSvg(state.tx, '#F59E0B', 'rgba(245, 158, 11, 0.08)');
+
+      svg.innerHTML = html;
+    }
+
+    function renderSyslog() {
+      const list = document.getElementById('syslog-list');
+      if (!list) return;
+
+      list.innerHTML = syslogEntries.slice(0, 3).map(log => {
+        const isWarn = log.facility.includes('warning');
+        const facColor = isWarn ? 'text-[#F59E0B]' : 'text-[#94A3B8]';
+        return `
+          <div class="flex items-center gap-2 border-b border-[#1E293B]/50 last:border-b-0 truncate">
+            <span class="text-[#64748B] shrink-0">${log.ts}</span>
+            <span class="text-[#CBD5E1] font-semibold shrink-0">${log.host}</span>
+            <span class="${facColor} shrink-0">${log.facility}</span>
+            <span class="text-[#94A3B8] truncate">${log.msg}</span>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function pushSyslogEntry() {
+      const pool = [
+        { host: 'CCR2116-CORE-01', facility: 'system,info', msg: 'Sincronización NTP con stratum-1 verificada (offset +0.3ms)' },
+        { host: 'CCR2116-CORE-01', facility: 'interface,info', msg: 'DDM sfp-sfpplus1 RX -3.4 dBm · TX +1.9 dBm · Temp 36°C' },
+        { host: 'CCR1036-BGP-02', facility: 'bgp,info', msg: 'Keepalive BGP Carrier B recibido · Tabla RIB sincronizada' },
+        { host: 'CCR2004-PPPOE-03', facility: 'pppoe,info', msg: 'Pool IPv4/IPv6 operando al 64% · Latencia DNS 4ms' },
+        { host: 'CCR1036-BGP-02', facility: 'system,info', msg: 'Full-Routing 952,410 prefijos IPv4 activos en FIB' },
+        { host: 'RB5009-NODO-SUR', facility: 'system,info', msg: 'Monitoreo térmico nominal 39°C · PSU primaria activa' }
+      ];
+      const sample = pool[Math.floor(Math.random() * pool.length)];
+      syslogEntries.unshift({ ts: formatClock(), ...sample });
+      if (syslogEntries.length > 10) syslogEntries.length = 10;
+      renderSyslog();
+    }
+
+    function renderCoreAlerts() {
+      if (activeView !== 'core') return;
+
+      const track = document.getElementById('alerts-ticker-track');
+      const counter = document.getElementById('alert-count');
+      const dot = document.getElementById('ticker-dot');
+      const title = document.getElementById('ticker-title');
+      if (!track || !counter) return;
+
+      title.textContent = 'ALERTAS CORE';
+
+      const active = [];
+      if (isFaultSimulated) {
+        active.push({
+          level: 'CRIT',
+          host: 'CCR1036-BGP-02',
+          desc: 'Pérdida de señal óptica (LOS) en sfp-sfpplus2 (-26.8 dBm) · Tráfico conmutado a Troncal 01',
+          time: 'AHORA'
+        });
+      }
+      if (isLoadSimulated) {
+        active.push({
+          level: 'WARN',
+          host: 'CCR2004-PPPOE-03',
+          desc: 'Uso elevado de CPU al 86% en procesos de autenticación PPPoE',
+          time: 'AHORA'
+        });
+      }
+
+      const all = [...active, ...baseCoreAlerts];
+      const hasCrit = all.some(a => a.level === 'CRIT');
+
+      counter.textContent = all.length;
+      counter.className = hasCrit
+        ? 'tabular-nums px-1.5 rounded bg-[#0B1120] border border-[#EF4444]/50 text-[10.5px] font-bold text-[#EF4444]'
+        : 'tabular-nums px-1.5 rounded bg-[#0B1120] border border-[#23304A] text-[10.5px] font-bold text-[#F59E0B]';
+      dot.className = hasCrit ? 'w-2 h-2 rounded-full bg-[#EF4444]' : 'w-2 h-2 rounded-full bg-[#F59E0B]';
+
+      const singlePassHtml = all.map(item => {
+        const isCrit = item.level === 'CRIT';
+        const pillBg = isCrit
+          ? 'bg-[#EF4444]/15 border-[#EF4444]/45 text-[#EF4444]'
+          : 'bg-[#F59E0B]/15 border-[#F59E0B]/40 text-[#F59E0B]';
+        const tagLabel = isCrit ? 'CRÍTICO' : 'AVISO';
+
+        return `
+          <div class="inline-flex items-center gap-2 px-4">
+            <span class="px-1.5 py-0.5 rounded border text-[9.5px] font-bold tracking-wider uppercase ${pillBg}">${tagLabel}</span>
+            <span class="font-mono-clean text-[11px] font-bold text-[#F1F5F9]">${item.host}:</span>
+            <span class="text-[11.5px] font-medium text-[#CBD5E1]">${item.desc}</span>
+            <span class="font-mono-clean text-[10px] text-[#64748B]">[${item.time}]</span>
+            <span class="text-[#334155] ml-2">●</span>
+          </div>
+        `;
+      }).join('');
+
+      track.innerHTML = singlePassHtml + singlePassHtml;
+    }
+
+    function updateGlobalStatusBanner() {
+      const dot = document.getElementById('global-status-dot');
+      const text = document.getElementById('global-status-text');
+      if (!dot || !text) return;
+
+      if (isFaultSimulated) {
+        dot.className = 'w-2 h-2 rounded-full bg-[#EF4444] shrink-0';
+        text.textContent = 'Crítico · Fallo Óptico SFP+ 02';
+      } else if (isLoadSimulated) {
+        dot.className = 'w-2 h-2 rounded-full bg-[#F59E0B] shrink-0';
+        text.textContent = 'Advertencia · Carga Alta RB PPPoE';
+      } else {
+        dot.className = 'w-2 h-2 rounded-full bg-[#10B981] shrink-0';
+        text.textContent = 'Operativo · Sin pérdidas';
+      }
+    }
+
+    function tickCoreTelemetry() {
+      renderRouterBoards();
+
+      const rx1 = (-3.4 + (Math.random() - 0.5) * 0.14).toFixed(1);
+      const tx1 = (1.9 + (Math.random() - 0.5) * 0.08).toFixed(1);
+      const t1 = Math.round(36 + (Math.random() - 0.5) * 1.4);
+      const v1 = (3.31 + (Math.random() - 0.5) * 0.02).toFixed(2);
+      document.getElementById('sfp1-rx').textContent = rx1;
+      document.getElementById('sfp1-tx').textContent = `+${tx1} dBm`;
+      document.getElementById('sfp1-temp').textContent = `${t1}°C`;
+      document.getElementById('sfp1-volt').textContent = `${v1}V`;
+
+      const sfp2Card = document.getElementById('sfp2-card');
+      const sfp2Dot = document.getElementById('sfp2-dot');
+      const sfp2Rx = document.getElementById('sfp2-rx');
+
+      if (isFaultSimulated) {
+        sfp2Card.style.borderRightColor = 'rgba(239, 68, 68, 0.75)';
+        sfp2Card.style.background = 'rgba(30, 18, 28, 0.90)';
+        sfp2Dot.className = 'w-2 h-2 rounded-full bg-[#EF4444] shrink-0 mt-0.5';
+        sfp2Rx.textContent = '-26.8';
+        sfp2Rx.className = 'tabular-nums text-[clamp(22px,2.2vw,34px)] font-bold tracking-tight leading-none text-[#EF4444]';
+        document.getElementById('sfp2-tx').textContent = '-18.4 dBm';
+      } else {
+        sfp2Card.style.borderRightColor = 'rgba(56, 72, 104, 0.70)';
+        sfp2Card.style.background = 'rgba(19, 28, 49, 0.90)';
+        sfp2Dot.className = 'w-2 h-2 rounded-full bg-[#10B981] shrink-0 mt-0.5';
+        const rx2 = (-4.1 + (Math.random() - 0.5) * 0.16).toFixed(1);
+        const tx2 = (1.6 + (Math.random() - 0.5) * 0.08).toFixed(1);
+        const t2 = Math.round(38 + (Math.random() - 0.5) * 1.4);
+        const v2 = (3.30 + (Math.random() - 0.5) * 0.02).toFixed(2);
+        sfp2Rx.textContent = rx2;
+        sfp2Rx.className = 'tabular-nums text-[clamp(22px,2.2vw,34px)] font-bold tracking-tight leading-none text-[#F1F5F9]';
+        document.getElementById('sfp2-tx').textContent = `+${tx2} dBm`;
+        document.getElementById('sfp2-temp').textContent = `${t2}°C`;
+        document.getElementById('sfp2-volt').textContent = `${v2}V`;
+      }
+
+      const nextRx1 = Math.max(4.8, Math.min(9.2, trunk1State.rx[trunk1State.rx.length - 1] + (Math.random() - 0.48) * 0.35 + (isFaultSimulated ? 1.4 : 0)));
+      const nextTx1 = Math.max(1.2, Math.min(4.5, trunk1State.tx[trunk1State.tx.length - 1] + (Math.random() - 0.5) * 0.18));
+      trunk1State.rx.push(nextRx1); trunk1State.rx.shift();
+      trunk1State.tx.push(nextTx1); trunk1State.tx.shift();
+      document.getElementById('trunk1-rx').textContent = `${nextRx1.toFixed(2)} Gbps`;
+      document.getElementById('trunk1-tx').textContent = `${nextTx1.toFixed(2)} Gbps`;
+
+      const nextRx2 = isFaultSimulated ? 0.0 : Math.max(2.2, Math.min(6.8, trunk2State.rx[trunk2State.rx.length - 1] + (Math.random() - 0.5) * 0.30));
+      const nextTx2 = isFaultSimulated ? 0.0 : Math.max(0.8, Math.min(3.2, trunk2State.tx[trunk2State.tx.length - 1] + (Math.random() - 0.5) * 0.15));
+      trunk2State.rx.push(nextRx2); trunk2State.rx.shift();
+      trunk2State.tx.push(nextTx2); trunk2State.tx.shift();
+      document.getElementById('trunk2-rx').textContent = `${nextRx2.toFixed(2)} Gbps`;
+      document.getElementById('trunk2-tx').textContent = `${nextTx2.toFixed(2)} Gbps`;
+
+      drawTrunkChart('chart-trunk-1', trunk1State);
+      drawTrunkChart('chart-trunk-2', trunk2State);
+    }
+
+    function bindTimeRangeFilters() {
+      document.querySelectorAll('.time-filter-group').forEach(group => {
+        const trunkNum = group.getAttribute('data-trunk');
+        group.querySelectorAll('.time-pill').forEach(pill => {
+          pill.addEventListener('click', () => {
+            group.querySelectorAll('.time-pill').forEach(p => p.classList.remove('active'));
+            pill.classList.add('active');
+            const rangeKey = pill.getAttribute('data-range');
+            const cfg = timeRangeConfigs[rangeKey] || timeRangeConfigs['12h'];
+
+            if (trunkNum === '1') {
+              trunk1State.range = rangeKey;
+              trunk1State.labels = cfg.labels;
+              trunk1State.rx = buildSeries(cfg.base1, cfg.amp);
+              trunk1State.tx = buildSeries(cfg.base1 * 0.32, cfg.amp * 0.45);
+              drawTrunkChart('chart-trunk-1', trunk1State);
+            } else {
+              trunk2State.range = rangeKey;
+              trunk2State.labels = cfg.labels;
+              trunk2State.rx = buildSeries(cfg.base2, cfg.amp * 0.85);
+              trunk2State.tx = buildSeries(cfg.base2 * 0.38, cfg.amp * 0.4);
+              drawTrunkChart('chart-trunk-2', trunk2State);
             }
-            return res;
-        }
-        async function getJson(url) {
-            const res = await apiFetch(url);
-            if (!res.ok) throw new Error(url + ' -> ' + res.status);
-            const j = await res.json();
-            return (j && j.data !== undefined) ? j.data : j;
-        }
+          });
+        });
+      });
+    }
 
-        createApp({
-            setup() {
-                const currentTime = ref(''); const currentDate = ref('');
-                const devices = ref(null);
-                const oltMetrics = ref([]);
-                const oltIfaces = ref([]);
-                const opticalRows = ref([]);
-                const anomalies = ref([]);
-                const errorMsg = ref('');
-                const authBlocked = ref(false);
-                const loading = ref(true);
-                const stageScale = ref(1);
-                const sparks = ref({});
+    // =========================================================================
+    // MÓDULO 2: OLTs Y PUERTOS PON (11 OLTs REALES, 8 A 16 PON)
+    // =========================================================================
+    const oltInventory = [
+      {
+        name: 'SISAL 1', ipSuffix: '.5', ponCount: 16, temp: 41,
+        pons: [
+          { on: 31, off: 1, status: 'online' }, { on: 31, off: 0, status: 'online' },
+          { on: 30, off: 1, status: 'online' }, { on: 32, off: 0, status: 'online' },
+          { on: 29, off: 1, status: 'online' }, { on: 31, off: 0, status: 'online' },
+          { on: 30, off: 0, status: 'online' }, { on: 28, off: 1, status: 'online' },
+          { on: 31, off: 0, status: 'online' }, { on: 30, off: 0, status: 'online' },
+          { on: 29, off: 0, status: 'online' }, { on: 31, off: 0, status: 'online' },
+          { on: 30, off: 0, status: 'online' }, { on: 29, off: 0, status: 'online' },
+          { on: 30, off: 0, status: 'online' }, { on: 29, off: 0, status: 'online' }
+        ]
+      },
+      {
+        name: 'SISAL 2', ipSuffix: '.4', ponCount: 16, temp: 43,
+        pons: [
+          { on: 28, off: 0, status: 'online' }, { on: 29, off: 0, status: 'online' },
+          { on: 27, off: 1, status: 'online' }, { on: 30, off: 0, status: 'online' },
+          { on: 28, off: 0, status: 'online' }, { on: 27, off: 0, status: 'online' },
+          { on: 29, off: 0, status: 'online' }, { on: 28, off: 0, status: 'online' },
+          { on: 27, off: 0, status: 'online' }, { on: 28, off: 0, status: 'online' },
+          { on: 29, off: 0, status: 'online' }, { on: 27, off: 0, status: 'online' },
+          { on: 28, off: 0, status: 'online' }, { on: 26, off: 1, status: 'other', note: 'Auth/OMCI' },
+          { on: 28, off: 0, status: 'online' }, { on: 27, off: 0, status: 'online' }
+        ]
+      },
+      {
+        name: 'SISAL 3', ipSuffix: '.3', ponCount: 8, temp: 40,
+        pons: [
+          { on: 58, off: 1, status: 'online' }, { on: 60, off: 0, status: 'online' },
+          { on: 59, off: 0, status: 'online' }, { on: 57, off: 1, status: 'online' },
+          { on: 61, off: 0, status: 'online' }, { on: 58, off: 0, status: 'online' },
+          { on: 60, off: 0, status: 'online' }, { on: 59, off: 0, status: 'online' }
+        ]
+      },
+      {
+        name: 'NARANJILLOS 1', ipSuffix: '.21', ponCount: 16, temp: 42,
+        pons: [
+          { on: 26, off: 0, status: 'online' }, { on: 27, off: 0, status: 'online' },
+          { on: 25, off: 1, status: 'online' }, { on: 26, off: 0, status: 'online' },
+          { on: 28, off: 0, status: 'online' }, { on: 25, off: 0, status: 'online' },
+          { on: 26, off: 0, status: 'online' }, { on: 25, off: 0, status: 'online' },
+          { on: 26, off: 0, status: 'online' }, { on: 25, off: 0, status: 'online' },
+          { on: 27, off: 0, status: 'online' }, { on: 24, off: 1, status: 'online' },
+          { on: 26, off: 0, status: 'online' }, { on: 25, off: 0, status: 'online' },
+          { on: 26, off: 0, status: 'online' }, { on: 25, off: 0, status: 'online' }
+        ]
+      },
+      {
+        name: 'NARANJILLOS 2', ipSuffix: '.19', ponCount: 16, temp: 45, faultPonIndex: 1,
+        pons: [
+          { on: 26, off: 0, status: 'online' },
+          { on: 25, off: 0, status: 'online' },
+          { on: 21, off: 4, status: 'dyinggasp', note: 'DyingGasp Sector Norte' },
+          { on: 25, off: 0, status: 'online' }, { on: 24, off: 1, status: 'online' },
+          { on: 25, off: 0, status: 'online' }, { on: 26, off: 0, status: 'online' },
+          { on: 24, off: 0, status: 'online' }, { on: 25, off: 0, status: 'online' },
+          { on: 24, off: 0, status: 'online' }, { on: 25, off: 0, status: 'online' },
+          { on: 23, off: 0, status: 'online' }, { on: 25, off: 0, status: 'online' },
+          { on: 24, off: 0, status: 'online' }, { on: 25, off: 0, status: 'online' },
+          { on: 24, off: 0, status: 'online' }
+        ]
+      },
+      {
+        name: 'NARANJILLOS 3', ipSuffix: '.20', ponCount: 8, temp: 39,
+        pons: [
+          { on: 55, off: 0, status: 'online' }, { on: 54, off: 1, status: 'online' },
+          { on: 56, off: 0, status: 'online' }, { on: 53, off: 0, status: 'online' },
+          { on: 55, off: 0, status: 'online' }, { on: 54, off: 0, status: 'online' },
+          { on: 55, off: 0, status: 'online' }, { on: 54, off: 0, status: 'online' }
+        ]
+      },
+      {
+        name: 'NARANJILLOS 4', ipSuffix: '.18', ponCount: 8, temp: 38, dyingGaspPonIndex: 3,
+        pons: [
+          { on: 50, off: 0, status: 'online' }, { on: 49, off: 0, status: 'online' },
+          { on: 51, off: 0, status: 'online' }, { on: 50, off: 0, status: 'online' },
+          { on: 49, off: 0, status: 'online' }, { on: 50, off: 0, status: 'online' },
+          { on: 49, off: 1, status: 'online' }, { on: 50, off: 0, status: 'online' }
+        ]
+      },
+      {
+        name: 'CIUDAD ALIANZA 1', ipSuffix: '.26', ponCount: 16, temp: 44,
+        pons: [
+          { on: 27, off: 0, status: 'online' }, { on: 28, off: 0, status: 'online' },
+          { on: 26, off: 1, status: 'online' }, { on: 27, off: 0, status: 'online' },
+          { on: 27, off: 0, status: 'online' }, { on: 26, off: 0, status: 'online' },
+          { on: 28, off: 0, status: 'online' }, { on: 26, off: 0, status: 'online' },
+          { on: 27, off: 0, status: 'online' }, { on: 26, off: 0, status: 'online' },
+          { on: 27, off: 0, status: 'online' }, { on: 27, off: 0, status: 'online' },
+          { on: 26, off: 0, status: 'online' }, { on: 27, off: 0, status: 'online' },
+          { on: 26, off: 0, status: 'online' }, { on: 27, off: 0, status: 'online' }
+        ]
+      },
+      {
+        name: 'PRADO 1', ipSuffix: '.10', ponCount: 8, temp: 41,
+        pons: [
+          { on: 53, off: 0, status: 'online' }, { on: 54, off: 0, status: 'online' },
+          { on: 52, off: 1, status: 'online' }, { on: 53, off: 0, status: 'online' },
+          { on: 54, off: 0, status: 'online' }, { on: 52, off: 0, status: 'online' },
+          { on: 53, off: 0, status: 'online' }, { on: 53, off: 0, status: 'online' }
+        ]
+      },
+      {
+        name: 'PRADO 2', ipSuffix: '.11', ponCount: 16, temp: 42,
+        pons: [
+          { on: 25, off: 0, status: 'online' }, { on: 26, off: 0, status: 'online' },
+          { on: 25, off: 0, status: 'online' }, { on: 26, off: 0, status: 'online' },
+          { on: 25, off: 0, status: 'online' }, { on: 25, off: 0, status: 'online' },
+          { on: 26, off: 0, status: 'online' }, { on: 25, off: 1, status: 'other', note: 'Rogue ONU / Ranging' },
+          { on: 26, off: 0, status: 'online' }, { on: 25, off: 0, status: 'online' },
+          { on: 25, off: 0, status: 'online' }, { on: 26, off: 0, status: 'online' },
+          { on: 25, off: 0, status: 'online' }, { on: 25, off: 0, status: 'online' },
+          { on: 25, off: 0, status: 'online' }, { on: 25, off: 0, status: 'online' }
+        ]
+      },
+      {
+        name: 'PRADO 3', ipSuffix: '.12', ponCount: 16, temp: 43,
+        pons: [
+          { on: 28, off: 0, status: 'online' }, { on: 28, off: 0, status: 'online' },
+          { on: 27, off: 1, status: 'online' }, { on: 28, off: 0, status: 'online' },
+          { on: 28, off: 0, status: 'online' }, { on: 27, off: 0, status: 'online' },
+          { on: 28, off: 0, status: 'online' }, { on: 28, off: 0, status: 'online' },
+          { on: 28, off: 0, status: 'online' }, { on: 27, off: 0, status: 'online' },
+          { on: 28, off: 0, status: 'online' }, { on: 28, off: 0, status: 'online' },
+          { on: 27, off: 0, status: 'online' }, { on: 28, off: 0, status: 'online' },
+          { on: 28, off: 0, status: 'online' }, { on: 28, off: 0, status: 'online' }
+        ]
+      }
+    ];
 
-                function updateClock() {
-                    const now = new Date();
-                    currentTime.value = now.toLocaleTimeString();
-                    currentDate.value = now.toLocaleDateString('es-ES', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
-                }
-                function fmt(v) { if (v === null || v === undefined || isNaN(v)) return '--'; return Math.round(v) + '%'; }
-                function fmtTemp(v) { if (v === null || v === undefined || isNaN(v)) return '--'; return Math.round(v) + '°C'; }
-                function fmtBps(bps) {
-                    if (!bps || isNaN(bps)) return '0 bps';
-                    if (bps >= 1e9) return (bps / 1e9).toFixed(2) + 'G';
-                    if (bps >= 1e6) return (bps / 1e6).toFixed(2) + 'M';
-                    if (bps >= 1e3) return (bps / 1e3).toFixed(1) + 'K';
-                    return Math.round(bps) + ' b';
-                }
-                function fmtUptime(s) {
-                    if (!s || isNaN(s)) return '--';
-                    const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
-                    if (d > 0) return `${d}d ${h}h`;
-                    if (h > 0) return `${h}h ${m}m`;
-                    return `${m}m`;
-                }
-                function bar(v) { if (v === null || v === undefined || isNaN(v)) return '0%'; return Math.min(Math.max(v, 0), 100) + '%'; }
-                function barClass(v, hi, mid) { if (v === null || v === undefined || isNaN(v)) return 'bg-surface-700'; if (v > hi) return 'bg-red-500'; if (v > mid) return 'bg-amber-500'; return 'bg-emerald-500'; }
-                function pctClass(v, hi, mid) { if (v === null || v === undefined || isNaN(v)) return 'text-surface-400'; if (v > hi) return 'text-red-400'; if (v > mid) return 'text-amber-400'; return 'text-emerald-400'; }
-                function tempClass(v) { if (v === null || v === undefined || isNaN(v)) return 'text-surface-400'; if (v > 60) return 'text-red-400'; if (v > 45) return 'text-amber-400'; return 'text-emerald-400'; }
-                function chipClass(pct, hasData) {
-                    if (!hasData) return 'bg-surface-800/80 border-surface-700 text-surface-400';
-                    if (pct >= 95) return 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300';
-                    if (pct >= 80) return 'bg-amber-500/15 border-amber-500/40 text-amber-300';
-                    return 'bg-red-500/15 border-red-500/40 text-red-300';
-                }
-                function sparkPoints(series, w, h) {
-                    if (!series || series.length < 2) return '';
-                    const max = Math.max.apply(null, series) || 1;
-                    const min = Math.min.apply(null, series);
-                    const range = (max - min) || 1;
-                    return series.map((v, i) => {
-                        const x = (i / (series.length - 1)) * w;
-                        const y = h - ((v - min) / range) * (h - 2) - 1;
-                        return x.toFixed(1) + ',' + y.toFixed(1);
-                    }).join(' ');
-                }
+    // Identificación visual por color para percepción inmediata de fallas en OLTs, PONs y alertas:
+    // Verde: Online | Amarillo: DyingGasp | Rojo: Offline/LOS/Corte PON | Morado: Otros
+    function getOltStatusStyle(status) {
+      switch (status) {
+        case 'offline':
+          return {
+            box: 'bg-[#EF4444]/20 border-[#EF4444]/75 text-[#F87171]',
+            label: 'text-[#FCA5A5]',
+            dot: 'bg-[#EF4444]',
+            cardBorder: 'border-[#EF4444]/75',
+            cls: 'bg-[#EF4444]/15 border-[#EF4444]/50 text-[#EF4444]',
+            tag: 'OFFLINE / LOS'
+          };
+        case 'dyinggasp':
+          return {
+            box: 'bg-[#F59E0B]/15 border-[#F59E0B]/65 text-[#FBBF24]',
+            label: 'text-[#FDE68A]',
+            dot: 'bg-[#F59E0B]',
+            cardBorder: 'border-[#F59E0B]/70',
+            cls: 'bg-[#F59E0B]/15 border-[#F59E0B]/50 text-[#F59E0B]',
+            tag: 'DYINGGASP'
+          };
+        case 'other':
+          return {
+            box: 'bg-[#A855F7]/15 border-[#A855F7]/65 text-[#C084FC]',
+            label: 'text-[#D8B4FE]',
+            dot: 'bg-[#A855F7]',
+            cardBorder: 'border-[#A855F7]/70',
+            cls: 'bg-[#A855F7]/15 border-[#A855F7]/50 text-[#C084FC]',
+            tag: 'OTRO EVENTO'
+          };
+        default:
+          return {
+            box: 'bg-[#10B981]/10 border-[#10B981]/30 text-[#34D399]',
+            label: 'text-[#6EE7B7]',
+            dot: 'bg-[#10B981]',
+            cardBorder: 'border-[#23304A]',
+            cls: 'bg-[#10B981]/15 border-[#10B981]/50 text-[#10B981]',
+            tag: 'ONLINE'
+          };
+      }
+    }
 
-                function stageStyle() { return { transform: `scale(${stageScale.value})` }; }
+    function renderOltsPonMatrix() {
+      const matrix = document.getElementById('olts-pon-matrix');
+      if (!matrix) return;
 
-                const metricsByIp = computed(() => {
-                    const m = {};
-                    for (const r of oltMetrics.value) m[r.olt_ip || r.olt_name] = r;
-                    return m;
-                });
+      let totalOnlineOnus = 0;
+      let totalOfflineOnus = 0;
+      let totalDyingGaspOnus = 0;
+      let totalCapacityOnus = 0;
+      let totalPonPorts = 0;
+      let activePonPorts = 0;
+      let suspectedFiberCuts = 0;
+      const alertItems = [];
 
-                const geTrafficByIp = computed(() => {
-                    const m = {};
-                    for (const r of oltIfaces.value) {
-                        if ((r.interface_type || '').toUpperCase() !== 'GE') continue;
-                        const ip = r.device_ip || r.olt_ip;
-                        if (!m[ip]) m[ip] = { rx: 0, tx: 0 };
-                        if ((r.rx_bps || 0) > 0) m[ip].rx += r.rx_bps;
-                        if ((r.tx_bps || 0) > 0) m[ip].tx += r.tx_bps;
-                    }
-                    return m;
-                });
+      const cardsHtml = oltInventory.map(olt => {
+        let oltOnline = 0;
+        let oltOffline = 0;
+        const maxPerPon = olt.ponCount === 8 ? 64 : 32;
+        const oltMaxCap = olt.ponCount * maxPerPon;
+        let oltPriorityStatus = 'online';
+        let oltHasCut = false;
 
-                const opticalByOlt = computed(() => {
-                    const m = {};
-                    for (const r of opticalRows.value) {
-                        const olt = r.olt_name || r.olt_ip;
-                        if (!m[olt]) m[olt] = { online: 0, total: 0, byPort: {} };
-                        const st = r.status;
-                        const isOnline = st === 3;
-                        m[olt].total += 1;
-                        if (isOnline) m[olt].online += 1;
-                        const port = r.pon_port || 'GPON?';
-                        if (!m[olt].byPort[port]) m[olt].byPort[port] = { online: 0, total: 0 };
-                        m[olt].byPort[port].total += 1;
-                        if (isOnline) m[olt].byPort[port].online += 1;
-                    }
-                    return m;
-                });
+        const ponsHtml = olt.pons.map((ponData, idx) => {
+          totalPonPorts++;
+          const isSimulatedCut = isPonFaultSimulated && olt.faultPonIndex === idx;
+          const isSimulatedDG = isDyingGaspSimulated && olt.dyingGaspPonIndex === idx;
 
-                const nodes = computed(() => {
-                    const olts = (devices.value && devices.value.olts) || [];
-                    const mikrotiks = (devices.value && devices.value.mikrotiks) || [];
-                    const cabeceraByNode = {};
-                    for (const mk of mikrotiks) {
-                        const node = mk.node;
-                        if (!node || !(mk.hostname || '').toLowerCase().includes('vidanet') && mk.role !== 'principal' && mk.role !== 'distribucion') continue;
-                        if ((mk.role === 'principal' || mk.role === 'distribucion') && !cabeceraByNode[node]) cabeceraByNode[node] = mk.hostname;
-                    }
-                    const byNode = {};
-                    for (const o of olts) {
-                        const node = o.node || 'OTROS';
-                        if (!byNode[node]) byNode[node] = [];
-                        byNode[node].push(o);
-                    }
-                    const order = ['SISAL', 'NARANJILLOS', 'PRADO', 'YAGUA', 'NODO TESORO', 'OTROS'];
-                    const names = Object.keys(byNode).sort((a, b) => {
-                        const ia = order.indexOf(a), ib = order.indexOf(b);
-                        return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
-                    });
-                    return names.map(name => {
-                        const oltsList = byNode[name].map(o => {
-                            const sys = metricsByIp.value[o.ip] || {};
-                            const opt = opticalByOlt.value[o.hostname] || opticalByOlt.value[o.ip] || { online: 0, total: 0, byPort: {} };
-                            const ge = geTrafficByIp.value[o.ip] || { rx: 0, tx: 0 };
-                            const up = (o.status || 'online') === 'online';
-                            const totalOnus = sys.total_onus ?? opt.total;
-                            const onlineOnus = sys.online_onus ?? opt.online;
-                            const hasOptic = Object.keys(opt.byPort).length > 0;
-                            const onuPct = totalOnus > 0 ? Math.round((onlineOnus / totalOnus) * 100) : null;
-                            const ponChips = Object.entries(opt.byPort)
-                                .sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }))
-                                .map(([port, c]) => {
-                                    const pct = c.total > 0 ? (c.online / c.total) * 100 : null;
-                                    return { port, short: port.replace('GPON0/', 'P'), online: c.online, total: c.total, cls: chipClass(pct, c.total > 0) };
-                                });
-                            return {
-                                olt_name: o.hostname, olt_ip: o.ip, modelo: sys.modelo || o.modelo || '',
-                                cpu: sys.cpu ?? null, memory: sys.memory ?? null, temperature: sys.temperature ?? null,
-                                uptime: fmtUptime(sys.uptime), up,
-                                rx: ge.rx, tx: ge.tx,
-                                onlineOnus, totalOnus, onuPct,
-                                pctClass: onuPct === null ? 'text-surface-400' : onuPct >= 95 ? 'text-emerald-400' : onuPct >= 80 ? 'text-amber-400' : 'text-red-400',
-                                ponChips, hasOptic,
-                                sparks: sparks.value[o.ip] || { rx: [], tx: [] }
-                            };
-                        }).sort((a, b) => a.olt_name.localeCompare(b.olt_name));
-                        const anyUp = oltsList.some(o => o.up);
-                        return { name, cabecera: cabeceraByNode[name] || '', olts: oltsList, up: anyUp };
-                    });
-                });
+          let effectiveStatus = ponData.status;
+          let onCount = ponData.on;
+          let offCount = ponData.off;
 
-                const allOlts = computed(() => nodes.value.flatMap(n => n.olts));
-                const onlineOltCount = computed(() => allOlts.value.filter(o => o.up).length);
-                const totalOltCount = computed(() => allOlts.value.length);
-                const onlineOnuCount = computed(() => allOlts.value.reduce((a, o) => a + (o.onlineOnus || 0), 0));
-                const totalOnuCount = computed(() => allOlts.value.reduce((a, o) => a + (o.totalOnus || 0), 0));
+          if (isSimulatedCut) {
+            effectiveStatus = 'offline';
+            offCount = ponData.on + ponData.off;
+            onCount = 0;
+          } else if (isSimulatedDG) {
+            effectiveStatus = 'dyinggasp';
+            offCount = 14;
+            onCount = Math.max(0, ponData.on - 14);
+          }
 
-                const tickerEvents = computed(() => {
-                    return anomalies.value.slice(0, 12).map(ev => ({
-                        time: ev.time ? ev.time.slice(11, 16) : '--:--',
-                        olt_name: ev.olt_name || ev.device_name || '',
-                        pon_port: ev.pon_port || '',
-                        onu_index: ev.onu_index || ev.onu_serial || '',
-                        anomaly_type: ev.anomaly_type || 'warning',
-                        desc: (ev.description || '').split(':')[0]
-                    }));
-                });
+          const totalOnPort = onCount + offCount;
+          const isPossibleCut = onCount === 0 || (totalOnPort > 0 && (offCount / totalOnPort) >= 0.5);
+          if (isPossibleCut) {
+            suspectedFiberCuts++;
+            oltHasCut = true;
+            effectiveStatus = 'offline';
+          }
 
-                function recordSparks() {
-                    const map = sparks.value;
-                    for (const olt of allOlts.value) {
-                        const key = olt.olt_ip;
-                        if (!map[key]) map[key] = { rx: [], tx: [], t: [] };
-                        const s = map[key];
-                        s.rx.push(olt.rx || 0); s.tx.push(olt.tx || 0);
-                        const MAX = 240; // 1 hora a 15s
-                        if (s.rx.length > MAX) { s.rx.shift(); s.tx.shift(); }
-                    }
-                    sparks.value = { ...map };
-                }
+          if (onCount > 0) activePonPorts++;
+          oltOnline += onCount;
+          oltOffline += offCount;
+          if (effectiveStatus === 'dyinggasp') totalDyingGaspOnus += offCount;
 
-                async function fetchAll() {
-                    const failures = [];
-                    let authFail = false;
-                    const note = (label, r) => {
-                        if (r.status !== 'rejected') return;
-                        const msg = (r.reason && r.reason.message) ? r.reason.message : String(r.reason);
-                        failures.push(label + ' → ' + msg);
-                        if (r.reason && r.reason.status === 401) authFail = true;
-                    };
-                    try {
-                        const [dev, mets, ifaces, optic, anom] = await Promise.allSettled([
-                            getJson('/api/devices/all'),
-                            getJson('/api/v1/metrics/olt'),
-                            getJson('/api/v1/metrics/olt/interfaces'),
-                            getJson('/api/v1/metrics/optical'),
-                            getJson('/api/v1/anomalies/recent')
-                        ]);
-                        note('devices', dev); note('métricas OLT', mets); note('interfaces OLT', ifaces);
-                        note('óptica', optic); note('anomalías', anom);
-                        if (dev.status === 'fulfilled') devices.value = dev.value;
-                        if (mets.status === 'fulfilled') oltMetrics.value = Array.isArray(mets.value) ? mets.value : [];
-                        if (ifaces.status === 'fulfilled') oltIfaces.value = Array.isArray(ifaces.value) ? ifaces.value : [];
-                        if (optic.status === 'fulfilled') opticalRows.value = Array.isArray(optic.value) ? optic.value : [];
-                        if (anom.status === 'fulfilled') anomalies.value = Array.isArray(anom.value) ? anom.value : [];
-                        recordSparks();
-                        loading.value = false;
-                        authBlocked.value = authFail;
-                        if (authFail) {
-                            errorMsg.value = 'Acceso no autorizado (HTTP 401) desde esta red. '
-                                + 'El dashboard necesita una API Key o una IP habilitada para acceso sin clave.';
-                        } else if (failures.length) {
-                            errorMsg.value = 'Error de datos: ' + failures.join('   ·   ');
-                        } else {
-                            errorMsg.value = '';
-                        }
-                    } catch (e) {
-                        loading.value = false;
-                        errorMsg.value = 'Error de datos: ' + e.message;
-                        console.error(e);
-                    }
-                }
+          const rank = { online: 0, other: 1, dyinggasp: 2, offline: 3 };
+          if (rank[effectiveStatus] > rank[oltPriorityStatus]) {
+            oltPriorityStatus = effectiveStatus;
+          }
 
-                // Explicit, user-triggered API key entry (button in the banner).
-                // Never automatic: a modal prompt on a TV would block the
-                // refresh loop forever.
-                async function connectWithKey() {
-                    const key = await promptForKey(true);
-                    if (key) await fetchAll();
-                }
-
-                onMounted(() => {
-                    updateClock();
-                    setInterval(updateClock, 1000);
-                    fetchAll();
-                    setInterval(fetchAll, 15000);
-                    function recompute() {
-                        stageScale.value = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
-                    }
-                    recompute();
-                    window.addEventListener('resize', recompute);
-                });
-
-                return {
-                    currentTime, currentDate, nodes, onlineOltCount, totalOltCount,
-                    onlineOnuCount, totalOnuCount, tickerEvents, errorMsg, authBlocked,
-                    loading, connectWithKey, stageStyle,
-                    fmt, fmtTemp, fmtBps, fmtUptime, bar, barClass, pctClass, tempClass, sparkPoints
-                };
+          if (effectiveStatus !== 'online') {
+            let reason = '';
+            if (isPossibleCut) {
+              reason = `POSIBLE CORTE DE FIBRA en PON 0/${idx + 1} (${offCount}/${totalOnPort} ONUs LOS)`;
+            } else if (effectiveStatus === 'dyinggasp') {
+              reason = `${ponData.note || 'Corte eléctrico / DyingGasp'} en PON 0/${idx + 1} (${offCount} ONUs afectadas)`;
+            } else if (effectiveStatus === 'other') {
+              reason = `${ponData.note || 'Evento de protocolo'} en PON 0/${idx + 1} (${offCount} ONU)`;
             }
-        }).mount('#app');
-    </script>
+            alertItems.push({ status: effectiveStatus, olt: `${olt.name} (${olt.ipSuffix})`, msg: reason });
+          }
+
+          const st = getOltStatusStyle(effectiveStatus);
+          return `
+            <div class="rounded border ${st.box} px-0.5 py-0.5 flex flex-col items-center justify-center leading-none min-w-0 min-h-0 overflow-hidden" title="PON 0/${idx + 1}: ${onCount} Online / ${offCount} Offline (${st.tag})">
+              <span class="font-mono-clean text-[8px] ${st.label} font-semibold mb-0.5">P${idx + 1}</span>
+              <div class="flex items-baseline gap-0.5">
+                <span class="tabular-nums text-[clamp(9.5px,0.8vw,12px)] font-extrabold">${onCount}</span>
+                ${offCount > 0 ? `<span class="font-mono-clean text-[7.5px] opacity-85">-${offCount}</span>` : ''}
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        if (olt.name === 'SISAL 1' || olt.name === 'CIUDAD ALIANZA 1') {
+          alertItems.push({
+            status: 'online',
+            olt: `${olt.name} (${olt.ipSuffix})`,
+            msg: `Todos los puertos PON operativos (${oltOnline} ONUs Online sin pérdida óptica)`
+          });
+        }
+
+        totalOnlineOnus += oltOnline;
+        totalOfflineOnus += oltOffline;
+        totalCapacityOnus += oltMaxCap;
+
+        const oltTotalAssigned = oltOnline + oltOffline;
+        const oltOccPct = ((oltTotalAssigned / oltMaxCap) * 100).toFixed(0);
+        const cardSt = getOltStatusStyle(oltPriorityStatus);
+        const gridClass = olt.ponCount === 8 ? 'pon-grid-8' : 'pon-grid-16';
+
+        return `
+          <article class="flat-card ${cardSt.cardBorder} px-2 py-1.5 flex flex-col gap-1 overflow-hidden">
+            <div class="flex items-center justify-between gap-1 pb-1 border-b border-[#1E293B] shrink-0">
+              <div class="flex items-center gap-1 min-w-0">
+                <span class="w-1.5 h-1.5 rounded-full ${cardSt.dot} shrink-0"></span>
+                <h2 class="text-[clamp(10px,0.8vw,12px)] font-extrabold text-[#F1F5F9] tracking-tight truncate">${olt.name}</h2>
+                <span class="font-mono-clean text-[8.5px] font-bold px-1 rounded bg-[#0B1120] border border-[#23304A] text-[#38BDF8] shrink-0">${olt.ipSuffix}</span>
+              </div>
+              <div class="flex items-center gap-1 shrink-0 font-mono-clean text-[8.5px]">
+                <span class="px-1 rounded bg-[#0B1120] text-[#CBD5E1] font-bold">${oltOccPct}%</span>
+                <span class="text-[#94A3B8]">${olt.temp}°C</span>
+              </div>
+            </div>
+
+            <div class="flex items-center justify-between shrink-0 text-[9.5px] leading-none">
+              <div class="flex items-center gap-2">
+                <span class="flex items-center gap-1 font-bold text-[#10B981]">
+                  <span class="w-1.5 h-1.5 rounded-full bg-[#10B981]"></span>
+                  <span class="tabular-nums">${oltOnline}</span> <span class="text-[8px] font-semibold opacity-80">ON</span>
+                </span>
+                <span class="flex items-center gap-1 font-bold ${oltOffline > 0 ? 'text-[#EF4444]' : 'text-[#64748B]'}">
+                  <span class="w-1.5 h-1.5 rounded-full ${oltOffline > 0 ? 'bg-[#EF4444]' : 'bg-[#475569]'}"></span>
+                  <span class="tabular-nums">${oltOffline}</span> <span class="text-[8px] font-semibold opacity-80">OFF</span>
+                </span>
+              </div>
+              ${oltHasCut
+                ? `<span class="px-1 py-0.5 rounded bg-[#EF4444]/20 border border-[#EF4444]/60 text-[8px] font-extrabold text-[#EF4444]">CORTE PON</span>`
+                : `<span class="font-mono-clean text-[8.5px] text-[#64748B]">${oltTotalAssigned}/${oltMaxCap}</span>`
+              }
+            </div>
+
+            <div class="flex-1 min-h-0 w-full">
+              <div class="${gridClass}">
+                ${ponsHtml}
+              </div>
+            </div>
+          </article>
+        `;
+      }).join('');
+
+      const summaryTileHtml = `
+        <article class="flat-card bg-[#0E1629] px-2.5 py-1.5 flex flex-col gap-1.5 overflow-hidden">
+          <div class="flex items-center justify-between pb-1 border-b border-[#1E293B] shrink-0">
+            <span class="text-[10px] font-bold tracking-wider text-[#F1F5F9] uppercase truncate">DIAGNÓSTICO POR ESTATUS</span>
+            <span class="font-mono-clean text-[9px] font-bold text-[#38BDF8] shrink-0">144 PON</span>
+          </div>
+
+          <div class="flex-1 min-h-0 grid grid-cols-2 grid-rows-2 gap-1.5 text-[10px]">
+            <div class="rounded bg-[#10B981]/10 border border-[#10B981]/35 px-2 flex items-center justify-between min-h-0">
+              <span class="font-semibold text-[#10B981] truncate">Online</span>
+              <span class="tabular-nums font-extrabold text-[#10B981] ml-1">${totalOnlineOnus}</span>
+            </div>
+            <div class="rounded bg-[#F59E0B]/10 border border-[#F59E0B]/40 px-2 flex items-center justify-between min-h-0">
+              <span class="font-semibold text-[#F59E0B] truncate">DyingGasp</span>
+              <span class="tabular-nums font-extrabold text-[#F59E0B] ml-1">${totalDyingGaspOnus}</span>
+            </div>
+            <div class="rounded bg-[#EF4444]/10 border border-[#EF4444]/40 px-2 flex items-center justify-between min-h-0">
+              <span class="font-semibold text-[#EF4444] truncate">Offline/LOS</span>
+              <span class="tabular-nums font-extrabold text-[#EF4444] ml-1">${totalOfflineOnus}</span>
+            </div>
+            <div class="rounded bg-[#A855F7]/10 border border-[#A855F7]/40 px-2 flex items-center justify-between min-h-0">
+              <span class="font-semibold text-[#C084FC] truncate">Otros</span>
+              <span class="tabular-nums font-extrabold text-[#C084FC] ml-1">2</span>
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between pt-1 border-t border-[#1E293B] text-[9.5px] shrink-0">
+            <span class="text-[#94A3B8]">Posibles Cortes PON:</span>
+            <span class="font-mono-clean font-extrabold ${suspectedFiberCuts > 0 ? 'text-[#EF4444]' : 'text-[#10B981]'}">${suspectedFiberCuts > 0 ? `${suspectedFiberCuts} DETECTADO` : '0 NINGUNO'}</span>
+          </div>
+        </article>
+      `;
+
+      matrix.innerHTML = cardsHtml + summaryTileHtml;
+
+      // Actualizar KPIs superiores
+      const totalAssignedAll = totalOnlineOnus + totalOfflineOnus;
+      const occPct = ((totalAssignedAll / totalCapacityOnus) * 100).toFixed(1);
+      const onlinePct = ((totalOnlineOnus / totalAssignedAll) * 100).toFixed(1);
+
+      document.getElementById('kpi-occ-fraction').textContent = `${totalAssignedAll.toLocaleString('en-US')} / ${totalCapacityOnus.toLocaleString('en-US')}`;
+      document.getElementById('kpi-occ-percent').textContent = `${occPct}%`;
+      document.getElementById('kpi-occ-bar').style.width = `${occPct}%`;
+      document.getElementById('kpi-onus-online').textContent = totalOnlineOnus.toLocaleString('en-US');
+      document.getElementById('kpi-onus-online-pct').textContent = `${onlinePct}%`;
+      document.getElementById('kpi-onus-offline').textContent = totalOfflineOnus.toLocaleString('en-US');
+      document.getElementById('kpi-onus-dying').textContent = `${totalDyingGaspOnus} DyingGasp`;
+
+      const cutCard = document.getElementById('kpi-cut-card');
+      const cutDot = document.getElementById('kpi-cut-dot');
+      const cutVal = document.getElementById('kpi-pon-cuts');
+      const cutLbl = document.getElementById('kpi-pon-cuts-label');
+
+      cutVal.textContent = suspectedFiberCuts;
+      if (suspectedFiberCuts > 0) {
+        cutCard.className = 'flat-card border-[#EF4444]/75 px-2.5 py-1.5 flex flex-col justify-between gap-1';
+        cutDot.className = 'w-2 h-2 rounded-full bg-[#EF4444] shrink-0';
+        cutVal.className = 'tabular-nums text-[clamp(16px,1.35vw,21px)] font-extrabold text-[#EF4444] leading-none whitespace-nowrap';
+        cutLbl.className = 'font-mono-clean text-[10px] font-bold text-[#EF4444] whitespace-nowrap';
+        cutLbl.textContent = 'Corte de fibra';
+      } else {
+        cutCard.className = 'flat-card px-2.5 py-1.5 flex flex-col justify-between gap-1';
+        cutDot.className = 'w-2 h-2 rounded-full bg-[#10B981] shrink-0';
+        cutVal.className = 'tabular-nums text-[clamp(16px,1.35vw,21px)] font-extrabold text-[#F1F5F9] leading-none whitespace-nowrap';
+        cutLbl.className = 'font-mono-clean text-[10px] text-[#10B981] whitespace-nowrap';
+        cutLbl.textContent = 'Sin cortes';
+      }
+
+      document.getElementById('kpi-pon-ports').textContent = `${activePonPorts}/${totalPonPorts} PON`;
+
+      // Si la vista OLT está activa, actualizar la franja inferior con los colores de estatus de ONUs
+      if (activeView === 'olts') {
+        const severityOrder = { offline: 0, dyinggasp: 1, other: 2, online: 3 };
+        alertItems.sort((a, b) => severityOrder[a.status] - severityOrder[b.status]);
+
+        const trackEl = document.getElementById('alerts-ticker-track');
+        const countEl = document.getElementById('alert-count');
+        const dotEl = document.getElementById('ticker-dot');
+        const titleEl = document.getElementById('ticker-title');
+
+        titleEl.textContent = 'ALERTAS OLT / PON';
+        const nonOnlineCount = alertItems.filter(i => i.status !== 'online').length;
+        countEl.textContent = nonOnlineCount;
+        countEl.className = suspectedFiberCuts > 0
+          ? 'tabular-nums px-1.5 rounded bg-[#0B1120] border border-[#EF4444]/50 text-[10.5px] font-bold text-[#EF4444]'
+          : 'tabular-nums px-1.5 rounded bg-[#0B1120] border border-[#23304A] text-[10.5px] font-bold text-[#F59E0B]';
+        dotEl.className = suspectedFiberCuts > 0 ? 'w-2 h-2 rounded-full bg-[#EF4444]' : 'w-2 h-2 rounded-full bg-[#F59E0B]';
+
+        const tickerHtml = alertItems.map(item => {
+          const badge = getOltStatusStyle(item.status);
+          return `
+            <div class="inline-flex items-center gap-2 px-4">
+              <span class="px-1.5 py-0.5 rounded border text-[9.5px] font-extrabold tracking-wider uppercase ${badge.cls}">
+                ${badge.tag}
+              </span>
+              <span class="font-mono-clean text-[11px] font-bold text-[#F1F5F9]">${item.olt}:</span>
+              <span class="text-[11.5px] font-medium text-[#CBD5E1]">${item.msg}</span>
+              <span class="text-[#334155] ml-2">●</span>
+            </div>
+          `;
+        }).join('');
+
+        trackEl.innerHTML = tickerHtml + tickerHtml;
+      }
+    }
+
+    // =========================================================================
+    // EVENTOS DE BOTONES Y ARRANCAR MONITOREO
+    // =========================================================================
+    document.getElementById('tab-core').addEventListener('click', () => switchView('core'));
+    document.getElementById('tab-olts').addEventListener('click', () => switchView('olts'));
+
+    // Botones simulación Core
+    document.getElementById('btn-sim-fault').addEventListener('click', () => {
+      isFaultSimulated = true;
+      updateGlobalStatusBanner();
+      renderCoreAlerts();
+      syslogEntries.unshift({ ts: formatClock(), host: 'CCR1036-BGP-02', facility: 'interface,warning', msg: 'sfp-sfpplus2 link down: pérdida de señal óptica RX (-26.8 dBm)' });
+      if (syslogEntries.length > 10) syslogEntries.length = 10;
+      renderSyslog();
+      tickCoreTelemetry();
+    });
+
+    document.getElementById('btn-sim-load').addEventListener('click', () => {
+      isLoadSimulated = true;
+      updateGlobalStatusBanner();
+      renderCoreAlerts();
+      syslogEntries.unshift({ ts: formatClock(), host: 'CCR2004-PPPOE-03', facility: 'system,warning', msg: 'CPU load threshold exceeded (86%) en procesos PPPoE' });
+      if (syslogEntries.length > 10) syslogEntries.length = 10;
+      renderSyslog();
+      tickCoreTelemetry();
+    });
+
+    document.getElementById('btn-reset-normal').addEventListener('click', () => {
+      isFaultSimulated = false;
+      isLoadSimulated = false;
+      updateGlobalStatusBanner();
+      renderCoreAlerts();
+      syslogEntries.unshift({ ts: formatClock(), host: 'NOC-SYSTEM', facility: 'system,info', msg: 'Parámetros de core y troncales restaurados a operación nominal' });
+      if (syslogEntries.length > 10) syslogEntries.length = 10;
+      renderSyslog();
+      tickCoreTelemetry();
+    });
+
+    // Botones simulación OLTs
+    document.getElementById('btn-sim-pon-fault').addEventListener('click', () => {
+      isPonFaultSimulated = true;
+      renderOltsPonMatrix();
+    });
+
+    document.getElementById('btn-sim-dyinggasp').addEventListener('click', () => {
+      isDyingGaspSimulated = true;
+      renderOltsPonMatrix();
+    });
+
+    document.getElementById('btn-sim-pon-normal').addEventListener('click', () => {
+      isPonFaultSimulated = false;
+      isDyingGaspSimulated = false;
+      renderOltsPonMatrix();
+    });
+
+    function initUnifiedDashboard() {
+      updateClock();
+      bindTimeRangeFilters();
+      renderSyslog();
+      tickCoreTelemetry();
+      renderCoreAlerts();
+      renderOltsPonMatrix();
+
+      setInterval(updateClock, 1000);
+      setInterval(() => {
+        if (activeView === 'core') tickCoreTelemetry();
+      }, 2000);
+      setInterval(pushSyslogEntry, 4000);
+    }
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', initUnifiedDashboard);
+    } else {
+      initUnifiedDashboard();
+    }
+  </script>
 </body>
 </html>

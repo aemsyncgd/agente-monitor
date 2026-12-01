@@ -17,7 +17,6 @@ from typing import List, Dict, Optional
 from ..config_ia import load_config_ia, load_nodes_config, ConfigIA
 from ..storage.influx_client import InfluxClient
 from ..notifier_ai import TelegramNotifierAI, TelegramConfig
-from ..reporte.reporter import DailyReporter
 from .autoencoder import OpticalPowerAutoencoder
 from .trainer import ModelTrainer, TrainingConfig
 from .detector import AnomalyDetector
@@ -172,12 +171,21 @@ def setup_logging(config: ConfigIA):
     )
     handler.setFormatter(formatter)
 
-    logger.addHandler(handler)
-    logger.setLevel(getattr(logging, config.logging.level.upper(), logging.INFO))
-
     console = logging.StreamHandler(sys.stdout)
     console.setFormatter(formatter)
-    logger.addHandler(console)
+
+    # El handler va a la raíz: antes solo cubría `ai_engine` y los logs del
+    # reportero (`src.reporte.reporter`) se perdían, por eso no quedaba rastro
+    # de los reportes enviados desde el agente IA.
+    root = logging.getLogger()
+    if not any(getattr(h, "_agente_monitor", False) for h in root.handlers):
+        handler._agente_monitor = True
+        console._agente_monitor = True
+        root.addHandler(handler)
+        root.addHandler(console)
+    root.setLevel(getattr(logging, config.logging.level.upper(), logging.INFO))
+
+    logger.setLevel(getattr(logging, config.logging.level.upper(), logging.INFO))
 
 
 def main():
@@ -261,13 +269,6 @@ def main():
     notifier = TelegramNotifierAI(tg_config)
     logger.info("Telegram notifier initialized")
 
-    reporter = DailyReporter(
-        influx=influx,
-        bot_token=os.environ.get("TELEGRAM_BOT_TOKEN", config.telegram.bot_token),
-        chat_id=os.environ.get("TELEGRAM_CHAT_ID", config.telegram.chat_id),
-    )
-    logger.info("Daily reporter initialized")
-
     # === Signal handling ===
     running = True
 
@@ -291,7 +292,6 @@ def main():
         except OSError:
             last_train_time = 0
     last_daily_summary_hour = -1
-    report_times_sent: Dict[str, str] = {}
 
     # === Main loop ===
     while running:
@@ -486,26 +486,6 @@ def main():
 
                 notifier.send_daily_summary(stats)
                 instructions.record_run("daily_summary", "sent")
-
-            # --- Daily report (full OLT/MikroTik/chart report) ---
-            if "send_report" in enabled_ids:
-                today = time.strftime("%Y-%m-%d")
-                current_t = time.strftime("%H:%M")
-                # Try schedules from reporte-config.json first
-                send_times = reporter._get_schedules()
-                if not send_times:
-                    inst = instructions.get_by_id("send_report")
-                    send_times = inst.params.get("send_times", ["08:00", "12:30", "16:50", "20:50"]) if inst else []
-                for t in send_times:
-                    if current_t == t and report_times_sent.get(t) != today:
-                        try:
-                            reporter.run()
-                            report_times_sent[t] = today
-                            instructions.record_run("send_report", f"sent at {t}")
-                        except Exception as e:
-                            logger.error(f"Report failed at {t}: {e}", exc_info=True)
-                            instructions.record_run("send_report", f"error: {e}")
-                        break
 
             # --- Ping status check ---
             if "check_ping_status" in enabled_ids:

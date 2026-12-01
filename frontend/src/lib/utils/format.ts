@@ -7,7 +7,7 @@ export function toGbps(bps: number): number {
 
 export function formatBps(bps: number): string {
   if (!Number.isFinite(bps) || bps <= 0) return '0 bps';
-  const units = ['bps', 'Kbps', 'Mbps', 'Gbps'];
+  const units = ['bps', 'Kbps', 'Mbps', 'Gbps', 'Tbps'];
   let value = bps;
   let index = 0;
   while (value >= 1000 && index < units.length - 1) {
@@ -15,6 +15,19 @@ export function formatBps(bps: number): string {
     index += 1;
   }
   return `${value >= 100 ? value.toFixed(0) : value.toFixed(1)} ${units[index]}`;
+}
+
+/** Formatea un valor en Gbps (usado por series de tráfico) con unidad autoescalada y 2 decimales. */
+export function formatTrafficGbps(gbps: number): string {
+  if (!Number.isFinite(gbps) || gbps <= 0) return '0.00 bps';
+  const units = ['bps', 'Kbps', 'Mbps', 'Gbps', 'Tbps'];
+  let value = gbps * 1e9;
+  let index = 0;
+  while (value >= 1000 && index < units.length - 1) {
+    value /= 1000;
+    index += 1;
+  }
+  return `${value.toFixed(2)} ${units[index]}`;
 }
 
 export function formatTrafficBytes(bytes: number): string {

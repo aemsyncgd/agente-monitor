@@ -160,12 +160,22 @@ async def generate_report_now():
             bot_token=os.environ.get("TELEGRAM_BOT_TOKEN", ia_config.telegram.bot_token),
             chat_id=os.environ.get("TELEGRAM_CHAT_ID", ia_config.telegram.chat_id),
         )
-        await asyncio.get_event_loop().run_in_executor(None, reporter.run)
-
-        return {"status": "ok", "message": "Reporte enviado a Telegram correctamente"}
+        ok = await asyncio.get_running_loop().run_in_executor(None, reporter.run)
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Generate report failed: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Error generando reporte: {e}")
+
+    if not ok:
+        raise HTTPException(
+            status_code=502,
+            detail=(
+                "El reporte no se envió: sin datos de OLTs/MikroTiks, error de "
+                "InfluxDB u otra instancia con el lock de envío. Revisa los logs."
+            ),
+        )
+    return {"status": "ok", "message": "Reporte enviado a Telegram correctamente"}
 
 
 @router.post("/trigger-alerts")

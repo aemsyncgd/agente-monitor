@@ -167,8 +167,28 @@ class ClientStore:
             f'  |> filter(fn: (r) => r["_measurement"] == "clientes_enriquecidos")\n'
             f'  |> last()\n'
         )
-        rows = _merge_snapshot_rows(influx.query(flux))
+        rows = _merge_snapshot_rows(self._iter_snapshot_rows(influx, flux))
+        if not rows:
+            logger.warning(
+                "ClientStore: InfluxDB no devolvió filas; se conserva el "
+                "snapshot actual en Redis"
+            )
+            return 0
+        if getattr(influx, "last_error", None):
+            logger.error(
+                "ClientStore: la consulta falló a mitad "
+                f"({influx.last_error}); se conserva el snapshot actual"
+            )
+            return 0
         return self.rebuild(rows)
+
+    @staticmethod
+    def _iter_snapshot_rows(influx, flux: str):
+        """Itera las filas del snapshot sin materializar la respuesta completa."""
+        stream = getattr(influx, "query_stream", None)
+        if callable(stream):
+            return stream(flux)
+        return influx.query(flux)
 
     def upsert(self, row: Dict[str, Any],
                permitir_vaciar=()) -> Optional[Dict[str, Any]]:
@@ -401,7 +421,7 @@ _NON_TAG_COLS = {
 }
 
 
-def _merge_snapshot_rows(results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _merge_snapshot_rows(results) -> List[Dict[str, Any]]:
     """Une registros campo-a-campo (ultima fila por cliente) en fichas.
 
     `InfluxClient.query()` devuelve un registro por campo con tags repetidos;

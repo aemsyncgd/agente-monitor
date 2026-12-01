@@ -11,6 +11,7 @@ EnvironmentFile=@PROJECT_DIR@/.env.ia
 ExecStart=@PROJECT_DIR@/venv/bin/python3 -m src.telegram_bot
 Restart=always
 RestartSec=10
+MemoryMax=512M
 TimeoutStopSec=30
 KillSignal=SIGTERM
 

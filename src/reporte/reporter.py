@@ -7,10 +7,12 @@ import re
 import sys
 import time
 import copy
+import html
 import json
 import logging
 from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 from typing import Dict, List, Optional, Any, Tuple, Set
 
 import requests
@@ -18,6 +20,22 @@ import requests
 from ..storage.influx_client import InfluxClient
 
 logger = logging.getLogger(__name__)
+
+
+def resolve_timezone(name: str):
+    """Devuelve la zona configurada; None si no es válida (usa la del sistema).
+
+    El reporte debe rotular la hora en la zona de la empresa aunque el proceso
+    que lo genere tenga otro TZ (por ejemplo, una instancia duplicada en UTC).
+    """
+    try:
+        return ZoneInfo(name)
+    except Exception:
+        logger.warning(
+            f"Zona horaria '{name}' inválida; se usará la del proceso"
+        )
+        return None
+
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 BASE_DIR = SCRIPT_DIR.parent.parent
@@ -1099,8 +1117,8 @@ class DailyReporter:
         incidents: Optional[List[Dict]] = None
     ) -> Dict[str, str]:
         date_fmt = fmt.get("text", "date_format", "%d/%m/%Y %H:%M")
-        now_str = datetime.now().strftime(date_fmt)
         timezone = fmt.get("branding", "timezone", "America/Caracas")
+        now_str = datetime.now(resolve_timezone(timezone)).strftime(date_fmt)
 
         total_olts = len(olts_data)
         mk_online = sum(1 for m in mk_data if m.get("any_fresh", False))
@@ -1394,6 +1412,26 @@ class DailyReporter:
     # ------------------------------------------------------------------
 
     def run(self, period: str = "daily") -> bool:
+        """Envía el reporte con exclusión entre instancias.
+
+        Si otro despliegue (mismo Redis) está enviando, este proceso aborta en
+        vez de duplicar el mensaje en Telegram.
+        """
+        from ..instance_lock import RedisLock
+
+        lock = RedisLock("report-send", ttl=900)
+        if not lock.acquire():
+            logger.error(
+                "Reporte omitido: otra instancia tiene el lock de envío "
+                "(posible despliegue duplicado)"
+            )
+            return False
+        try:
+            return self._run(period=period)
+        finally:
+            lock.release()
+
+    def _run(self, period: str = "daily") -> bool:
         self._set_period(period)
         logger.info(
             f"=== Iniciando reporte {self.period} (ventana {self.window_label}) ==="
@@ -1403,6 +1441,21 @@ class DailyReporter:
         fmt = FormatLoader(self.format_path)
         stale_threshold = fmt.stale_threshold()
         hours = fmt.chart_hours() if self.period == "daily" else self.window_hours
+
+        tz_name = fmt.get("branding", "timezone", "America/Caracas")
+        tz = resolve_timezone(tz_name)
+        proc_now = datetime.now().astimezone()
+        target_now = datetime.now(tz)
+        logger.info(
+            f"Zona del reporte: {tz_name} ({target_now.strftime('%Y-%m-%d %H:%M:%S %z')}); "
+            f"proceso: {proc_now.strftime('%Y-%m-%d %H:%M:%S %z')}"
+        )
+        if tz is not None and proc_now.utcoffset() != target_now.utcoffset():
+            logger.warning(
+                f"El proceso NO está en la zona configurada ({tz_name}). "
+                "El reporte se rotulará con la hora configurada, pero revise el TZ "
+                "del host/servicio: un reloj distinto suele indicar una instancia duplicada."
+            )
 
         configured_mikrotiks = self._get_configured_mikrotiks()
         configured_olts = self._get_configured_olts()
@@ -1496,6 +1549,36 @@ class DailyReporter:
             info = ping_status.get(m.get("tags", {}).get("device_name", ""), {})
             m["ping_up"] = info.get("up", False)
             m["ping_latency"] = info.get("latency")
+
+        # --- Guardia: no enviar un reporte vacío como si fuera exitoso ---
+        # Si InfluxDB no responde o el token es inválido, todas las consultas
+        # devuelven [] y el resumen saldría 0/0 sin equipos. Antes se enviaba
+        # igual y se registraba como éxito, ocultando la falla. Ojo: los hosts
+        # configurados se agregan igual aunque no tengan datos, así que la
+        # comprobación mira el contenido real (campos/PONs/interfaces), no la
+        # sola presencia en la lista.
+        has_olt_data = any(o.get("fields") or o.get("pons") for o in olts_data)
+        has_mk_data = any(m.get("fields") or m.get("ifaces") for m in mk_data)
+        if not has_olt_data and not has_mk_data:
+            influx_error = getattr(self.influx, "last_error", None)
+            detail = ""
+            if influx_error:
+                detail = (
+                    "\n<b>Error InfluxDB:</b> "
+                    f"<code>{html.escape(str(influx_error))[:300]}</code>"
+                )
+            logger.error(
+                "Reporte abortado: InfluxDB no devolvió datos de OLTs ni "
+                f"MikroTiks (OLTs={len(olts_data)}, MikroTiks={len(mk_data)}, "
+                f"last_error={influx_error!r})"
+            )
+            self._send_message(
+                "⚠️ <b>Reporte no generado</b>\n"
+                f"Sin datos de OLTs ni MikroTiks ({target_now.strftime('%d/%m/%Y %H:%M')})."
+                f"{detail}\n"
+                "No se envía el reporte para evitar estadísticas vacías."
+            )
+            return False
 
         # --- Charts ---
         chart_paths: List[str] = []

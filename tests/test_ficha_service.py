@@ -39,6 +39,31 @@ def test_historico_gana_cuando_wisp_falla():
     assert r["fuentes"]["historico"] == "ok"
 
 
+def test_historico_y_usuarios_estan_acotados_con_last():
+    """El historico sin ventana debe traer solo el ultimo valor por serie.
+
+    Sin `|> last()`, un `range(start: 1970)` materializa millones de filas en
+    Python (pico de 7 GB que OOM-killeo al scheduler). Es la misma acotacion
+    que ya aplica `client_enricher._load_rows`.
+    """
+    influx = FakeInflux()
+
+    class WispFalla:
+        health = SourceHealth("czwisp")
+
+        def fetch_by_serial(self, s):
+            return None
+
+    FichaService(influx, WispFalla()).get(serial="HWTCcc9638ba")
+    assert "1970-01-01T00:00:00Z" in influx.ultima_query
+    assert "|> last()" in influx.ultima_query
+
+    influx.ultima_query = ""
+    FichaService(influx, WispFalla()).usuarios_por_serial()
+    assert "1970-01-01T00:00:00Z" in influx.ultima_query
+    assert "|> last()" in influx.ultima_query
+
+
 def test_estado_wisp_se_expone_como_estado_servicio():
     """WISP aporta `estado`; la UI lee `estado_servicio`. Sin el alias, el
     modal mostraba "—" aunque la fuente dijera "activo"."""

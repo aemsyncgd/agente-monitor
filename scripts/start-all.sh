@@ -61,18 +61,43 @@ start_component() {
 
 cleanup() {
     log "Recibida señal de terminación, deteniendo componentes..."
-    
+
+    local pids=() pid pid_file intentos
+
+    # 1) SIGTERM a todos los componentes y recoger sus PIDs.
     for pid_file in /tmp/agente-monitor-*.pid; do
         if [ -f "$pid_file" ]; then
-            local pid=$(cat "$pid_file" 2>/dev/null || echo "")
+            pid=$(cat "$pid_file" 2>/dev/null || echo "")
             if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
                 log "Deteniendo PID $pid..."
                 kill -TERM "$pid" 2>/dev/null || true
+                pids+=("$pid")
             fi
             rm -f "$pid_file"
         fi
     done
-    
+
+    # 2) Esperar a que terminen de verdad. Sin esta espera, el proceso padre
+    #    sale antes que los hijos y systemd dispara 'final-sigterm timed out'
+    #    y los mata con SIGKILL, dejando procesos huérfanos tras cada reinicio.
+    intentos=0
+    while [ "${#pids[@]}" -gt 0 ] && [ "$intentos" -lt 20 ]; do
+        local vivos=() actual
+        for actual in "${pids[@]}"; do
+            kill -0 "$actual" 2>/dev/null && vivos+=("$actual")
+        done
+        pids=("${vivos[@]}")
+        [ "${#pids[@]}" -eq 0 ] && break
+        intentos=$((intentos + 1))
+        sleep 0.5
+    done
+
+    # 3) Los que sigan vivos tras 10s, SIGKILL ( TimeoutStopSec=30 de systemd).
+    for pid in "${pids[@]}"; do
+        log "PID $pid no terminó con SIGTERM; enviando SIGKILL"
+        kill -KILL "$pid" 2>/dev/null || true
+    done
+
     log "Componentes detenidos"
     exit 0
 }

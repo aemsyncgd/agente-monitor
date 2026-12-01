@@ -4,12 +4,17 @@
     "08:00",
     "12:30",
     "16:50",
-    "20:45"
+    "20:45",
+    "23:20"
   ],
   "mikrotiks": [
     {
       "name": "VIDANET-BACKBONE",
       "interfaces": [
+        {
+          "name": "1sfp-sfpplus2-WAN_2-BESSER",
+          "analyze": true
+        },
         {
           "name": "1sfp-sfpplus3-WAN_3-BESSER",
           "analyze": true

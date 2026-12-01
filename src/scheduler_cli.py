@@ -183,7 +183,20 @@ def main():
         level=logging.INFO,
         format="[%(asctime)s] [%(levelname)s] %(name)s: %(message)s",
     )
-    asyncio.run(_run())
+    # Un segundo scheduler en el mismo host duplicaría reportes y jobs masivos.
+    from .instance_lock import FileLock
+
+    lock = FileLock("scheduler")
+    if not lock.acquire():
+        logger.error(
+            "Scheduler ya está corriendo en este host; esta instancia termina "
+            "para evitar reportes duplicados."
+        )
+        sys.exit(1)
+    try:
+        asyncio.run(_run())
+    finally:
+        lock.release()
 
 
 if __name__ == "__main__":

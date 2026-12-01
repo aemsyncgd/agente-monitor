@@ -199,16 +199,6 @@
                 <button @click="fetchAll" class="p-2 rounded-full hover:bg-surface-800/60 text-surface-400 hover:text-surface-200 transition-colors" :class="{ 'animate-spin': loading }">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
                 </button>
-                <div class="relative">
-                    <button @click.stop="showApiKeyMenu = !showApiKeyMenu" class="p-2 rounded-full hover:bg-surface-800/60 text-surface-400 hover:text-surface-200 transition-colors" :title="'Cambiar API Key / cerrar sesión'">
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-                    </button>
-                    <div v-if="showApiKeyMenu" @click.stop class="absolute right-0 top-12 mt-1 w-56 bg-surface-900/98 backdrop-blur-xl border border-surface-700/50 rounded-xl shadow-2xl p-2 z-50">
-                        <div class="px-3 py-2 text-xs text-surface-400 border-b border-surface-700/50 mb-1">Sesión: {{ getApiKey() ? 'API Key activa' : 'Sin sesión' }}</div>
-                        <button @click="changeApiKey" class="w-full text-left px-3 py-2 rounded-lg text-sm text-surface-200 hover:bg-surface-800 transition-colors">Cambiar API Key</button>
-                        <button @click="logout" class="w-full text-left px-3 py-2 rounded-lg text-sm text-red-400 hover:bg-surface-800 transition-colors">Cerrar sesión</button>
-                    </div>
-                </div>
             </div>
         </header>
 
@@ -4502,13 +4492,7 @@ createApp({
             return [...new Set(macs)].join(' · ');
         }
 
-        // ==================== API CALLS ====================
-        function getApiKey() { return localStorage.getItem('api_key') || ''; }
-        function clearApiKey() { localStorage.removeItem('api_key'); }
-        let showApiKeyMenu = ref(false);
-        function closeApiKeyMenu() { showApiKeyMenu.value = false; }
-        function changeApiKey() { showApiKeyMenu.value = false; clearApiKey(); location.reload(); }
-                function toggleConfigSection(section) {
+        function toggleConfigSection(section) {
             if (section === 'acciones') accionesSectionExpanded.value = !accionesSectionExpanded.value;
             else if (section === 'reporte') reporteSectionExpanded.value = !reporteSectionExpanded.value;
             else if (section === 'llm') llmConfigSectionExpanded.value = !llmConfigSectionExpanded.value;
@@ -4517,32 +4501,10 @@ createApp({
             else if (section === 'ping') pingSectionExpanded.value = !pingSectionExpanded.value;
         }
 
-        function logout() { showApiKeyMenu.value = false; clearApiKey(); location.reload(); }
-        // Shared lock so many parallel 401s open only ONE prompt dialog
-        let apiPromptLock = null;
-        function promptForKey(force = false) {
-            if (!force && getApiKey()) return Promise.resolve(getApiKey());
-            if (apiPromptLock) return apiPromptLock;
-            apiPromptLock = new Promise((resolve) => {
-                setTimeout(() => {
-                    const key = window.prompt('Ingresa la API Key del sistema (confirmar y presionar Enter):');
-                    if (key && key.trim()) {
-                        localStorage.setItem('api_key', key.trim());
-                        resolve(key.trim());
-                    } else {
-                        resolve('');
-                    }
-                    apiPromptLock = null;
-                }, 50);
-            });
-            return apiPromptLock;
-        }
+        // ==================== API CALLS ====================
         const API_FETCH_TIMEOUT_MS = 20000;
-        async function apiFetch(url, options = {}, authRetried = false) {
-            let key = getApiKey();
-            if (!key && !authRetried) key = await promptForKey();
+        async function apiFetch(url, options = {}) {
             const headers = { ...(options.headers || {}), 'Content-Type': 'application/json' };
-            if (key) headers['X-API-Key'] = key;
             options.headers = headers;
             const controller = new AbortController();
             const timer = setTimeout(() => controller.abort(), API_FETCH_TIMEOUT_MS);
@@ -4552,13 +4514,6 @@ createApp({
             }
             try {
                 const res = await fetch(url, { ...options, signal: controller.signal });
-                if (res.status === 401) {
-                    if (authRetried) throw new Error('API Key inválida. Verifica la clave con el administrador.');
-                    clearApiKey();
-                    key = await promptForKey(true);
-                    if (!key) throw new Error('Autenticación requerida.');
-                    return apiFetch(url, options, true);
-                }
                 if (!res.ok) {
                     const err = await res.json().catch(() => ({}));
                     throw new Error(err.detail || `HTTP ${res.status}`);
@@ -5839,7 +5794,6 @@ createApp({
             fetchReporteConfig();
             fetchReporteStatus();
             fetchReporteDiscover(true);
-            document.addEventListener('click', closeApiKeyMenu);
             refreshTimer = setInterval(fetchAll, 30000);
             countdownTimer = setInterval(() => {
                 if (refreshCountdown.value > 0) refreshCountdown.value--;
@@ -5850,7 +5804,6 @@ createApp({
             if (refreshTimer) clearInterval(refreshTimer);
             if (countdownTimer) clearInterval(countdownTimer);
             if (liveTrafficTimer) clearInterval(liveTrafficTimer);
-            document.removeEventListener('click', closeApiKeyMenu);
             if (onuStatusChart) onuStatusChart.destroy();
             if (opticalDistChart) opticalDistChart.destroy();
             destroyInsideTrafficCharts();
@@ -6543,7 +6496,6 @@ createApp({
             selectMapNode, clearMapSelection, deviceStatusText, deviceStatusClass,
             // Methods
             fetchAll, toggleTheme, openNodeModal, saveNode, deleteNode,
-            showApiKeyMenu, getApiKey, changeApiKey, logout,
             openMikrotikModal, saveMikrotik, deleteMikrotik,
             openOltModal, saveOlt, deleteOlt,
             testingDevice, deviceTestResult, testMikrotikConnection, testOltConnection,

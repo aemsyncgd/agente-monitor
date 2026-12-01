@@ -48,11 +48,16 @@ class FichaService:
             return {"campos": {}, "ts_por_campo": {}}
         seguro = _norm(valor).replace('"', "")
         bucket = getattr(self.influx, "bucket", "monitoreo")
+        # `last()` por serie (Flux agrupa por field/tagset): sin él, un rango
+        # desde 1970 materializa TODO el historial en Python y disparó un pico
+        # de 7 GB que OOM-killeó al scheduler. El valor más reciente por campo
+        # basta para la ficha; el histórico completo no se usa aquí.
         flux = (
             f'from(bucket: "{bucket}")\n'
             f"  |> range(start: {INICIO_HISTORICO})\n"
             '  |> filter(fn: (r) => r["_measurement"] == "clientes_enriquecidos")\n'
             f'  |> filter(fn: (r) => r["{campo}"] == "{seguro}")\n'
+            "  |> last()\n"
             '  |> yield(name: "ficha_historica")\n'
         )
         try:
@@ -98,6 +103,7 @@ class FichaService:
                 f"  |> range(start: {INICIO_HISTORICO})\n"
                 '  |> filter(fn: (r) => r["_measurement"] == "clientes_enriquecidos")\n'
                 '  |> filter(fn: (r) => r["_field"] == "nombre")\n'
+                "  |> last()\n"
                 '  |> yield(name: "usuarios_por_serial")\n'
             ) or []
         except Exception as e:

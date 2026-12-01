@@ -44,7 +44,14 @@ class TelegramNotifierAI:
         state_fingerprint: Optional[Dict] = None,
         state_extra: Optional[Dict] = None,
         parse_mode: str = "HTML",
+        reply_to_message_id: Optional[int] = None,
     ) -> bool:
+        """Envía un mensaje; si se indican extras de estado, guarda también su message_id.
+
+        ``reply_to_message_id`` usa ``reply_parameters`` de Telegram: la
+        recuperación queda visualmente como respuesta a la alerta de falla y
+        Telegram genera el enlace al mensaje citado.
+        """
         # Dedup por estado: si la condición no cambió, no se re-envía.
         if state_fingerprint is not None:
             if not self._state_store.should_send(key, state_fingerprint):
@@ -62,13 +69,26 @@ class TelegramNotifierAI:
                 "parse_mode": parse_mode,
                 "disable_web_page_preview": True,
             }
+            if reply_to_message_id is not None:
+                payload["reply_parameters"] = {"message_id": reply_to_message_id}
 
             resp = requests.post(url, json=payload, timeout=30)
             resp.raise_for_status()
 
+            message_id = None
+            try:
+                body = resp.json()
+                if body.get("ok"):
+                    message_id = (body.get("result") or {}).get("message_id")
+            except (ValueError, TypeError, AttributeError) as exc:
+                logger.debug("Telegram no devolvió message_id para %s: %s", key, exc)
+
             self._last_sent[key] = time.time()
             if state_fingerprint is not None:
-                self._state_store.record(key, state_fingerprint, **(state_extra or {}))
+                extra = dict(state_extra or {})
+                if message_id is not None:
+                    extra["message_id"] = message_id
+                self._state_store.record(key, state_fingerprint, **extra)
             logger.info(f"Telegram message sent: {key}")
             return True
 
@@ -387,9 +407,28 @@ class TelegramNotifierAI:
         lines.append("✅ <i>Estado normal</i>")
         lines.append(f"⏰ <code>{time.strftime('%H:%M')}</code>")
         lines.append("🤖 Generado por el agente IA")
-        return self._send_message(
-            "\n".join(lines), key=key, state_fingerprint=fingerprint
+        text = "\n".join(lines)
+
+        reply_to = (entry or {}).get("message_id")
+        if not isinstance(reply_to, int) or reply_to <= 0:
+            reply_to = None  # falla anterior al cambio: se envía aislado
+
+        if reply_to is None:
+            return self._send_message(text, key=key, state_fingerprint=fingerprint)
+
+        sent = self._send_message(
+            text, key=key, state_fingerprint=fingerprint,
+            reply_to_message_id=reply_to,
         )
+        if not sent:
+            # El mensaje citado pudo borrarse; la recuperación no debe perderse.
+            logger.warning(
+                "No se pudo responder al mensaje de falla %s (%s); "
+                "reenviando la recuperación como mensaje independiente",
+                reply_to, key,
+            )
+            sent = self._send_message(text, key=key, state_fingerprint=fingerprint)
+        return sent
 
     def send_daily_summary(self, stats: Dict) -> bool:
 

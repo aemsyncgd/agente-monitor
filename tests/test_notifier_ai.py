@@ -331,3 +331,102 @@ def test_area_alert_affected_limita_ocho(tmp_path):
     assert "- Cliente 7" in text
     assert "- Cliente 8" not in text
     assert "4 más" in text
+
+
+# === Respuesta Telegram: recuperación cita el mensaje de falla ===
+
+def test_area_alert_falla_nunca_es_respuesta(tmp_path):
+    """Una alerta nueva no responde a nada; solo el cambio de estado lo hace."""
+    notifier = make_notifier(tmp_path)
+    with mock_post() as post:
+        assert notifier.send_area_alert(
+            scope="nap", olt="OLT-1", label="NAP-NUEVO",
+            kind="down", down=3, total=10,
+        ) is True
+    assert "reply_parameters" not in post.call_args.kwargs["json"]
+
+
+def test_area_alert_down_guarda_message_id(tmp_path):
+    notifier = make_notifier(tmp_path)
+    with mock_post() as post:
+        post.return_value.json.return_value = {
+            "ok": True, "result": {"message_id": 13676},
+        }
+        assert notifier.send_area_alert(
+            scope="nap", olt="OLT-NARANJILLOS-1", label="I00196",
+            kind="down", down=5, total=25,
+        ) is True
+    entry = notifier._state_store.get("fault:nap:OLT-NARANJILLOS-1:I00196")
+    assert entry["message_id"] == 13676
+    assert entry["state"] == {"status": "down"}
+    assert entry["down_since"]
+
+
+def test_area_alert_recovery_responde_a_la_falla(tmp_path):
+    notifier = make_notifier(tmp_path)
+    notifier._state_store.record(
+        "fault:nap:OLT-NARANJILLOS-1:I00196",
+        {"status": "down"},
+        down_since=time.time() - 584 * 60,
+        message_id=13676,
+    )
+    with mock_post() as post:
+        assert notifier.send_area_alert(
+            scope="nap", olt="OLT-NARANJILLOS-1", label="I00196",
+            kind="recovery", duration_minutes=584,
+        ) is True
+    payload = post.call_args.kwargs["json"]
+    assert payload["reply_parameters"] == {"message_id": 13676}
+    assert "<b>NAP RECUPERADO - I00196</b>" in payload["text"]
+
+
+def test_area_alert_reply_id_sobrevive_reinicio(tmp_path):
+    """La caída y la recuperación pueden estar separadas por horas y un restart."""
+    notifier = make_notifier(tmp_path)
+    notifier._state_store.record(
+        "fault:olt:OLT-NARANJILLOS-1:OLT-NARANJILLOS-1",
+        {"status": "down"},
+        down_since=time.time() - 3600,
+        message_id=9911,
+    )
+    reiniciado = make_notifier(tmp_path)  # mismo state_file en disco
+    with mock_post() as post:
+        assert reiniciado.send_area_alert(
+            scope="olt", olt="OLT-NARANJILLOS-1", label="OLT-NARANJILLOS-1",
+            kind="recovery", duration_minutes=60,
+        ) is True
+    assert post.call_args.kwargs["json"]["reply_parameters"] == {"message_id": 9911}
+
+
+def test_area_alert_recovery_sin_id_envia_aislado(tmp_path):
+    notifier = make_notifier(tmp_path)
+    notifier._state_store.record(
+        "fault:nap:OLT-1:NAP-5", {"status": "down"},
+        down_since=time.time() - 1800,
+    )
+    with mock_post() as post:
+        assert notifier.send_area_alert(
+            scope="nap", olt="OLT-1", label="NAP-5", kind="recovery",
+        ) is True
+    assert "reply_parameters" not in post.call_args.kwargs["json"]
+
+
+def test_area_alert_recovery_reintenta_sin_reply_si_falla_la_cita(tmp_path):
+    """Si el mensaje original fue borrado, la recuperación no se pierde."""
+    notifier = make_notifier(tmp_path)
+    notifier._state_store.record(
+        "fault:nap:OLT-1:NAP-5", {"status": "down"},
+        down_since=time.time() - 1800, message_id=123,
+    )
+    rechazado = MagicMock()
+    rechazado.raise_for_status.side_effect = Exception("400: reply message not found")
+    enviado = MagicMock()
+    enviado.raise_for_status.return_value = None
+    enviado.json.return_value = {"ok": True, "result": {"message_id": 456}}
+    with patch("src.notifier_ai.requests.post", side_effect=[rechazado, enviado]) as post:
+        assert notifier.send_area_alert(
+            scope="nap", olt="OLT-1", label="NAP-5", kind="recovery",
+        ) is True
+    assert post.call_count == 2
+    assert post.call_args_list[0].kwargs["json"]["reply_parameters"] == {"message_id": 123}
+    assert "reply_parameters" not in post.call_args_list[1].kwargs["json"]

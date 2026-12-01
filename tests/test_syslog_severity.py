@@ -69,9 +69,16 @@ def test_evento_informativo_no_es_importante():
 class FakeRedis:
     def __init__(self, events):
         self._items = [json.dumps(e) for e in events]
+        self.last_num = None
 
     def zrangebyscore(self, key, start, end):
         return list(self._items)
+
+    def zrevrangebyscore(self, key, max_, min_, start=0, num=None):
+        """Imita a Redis: devuelve los mas recientes primero y respeta `num`."""
+        self.last_num = num
+        items = list(reversed(self._items))
+        return items[start:start + num] if num is not None else items
 
 
 def test_important_incluye_prueba_y_expone_severidad_efectiva(monkeypatch):
@@ -152,6 +159,32 @@ def test_recent_filtra_por_severidad_efectiva(monkeypatch):
 
     assert result["count"] == 1
     assert result["events"][0]["severity_effective"] == "error"
+
+
+def test_lecturas_syslog_estan_acotadas(monkeypatch):
+    """Regresión: ningún endpoint debe materializar el ZSET completo en RAM.
+
+    `/recent` se llama cada 30 s desde el dashboard; sin `num`, Redis envía todos
+    los eventos de la ventana y Python los parsea antes de recortar con
+    `[:limit]`. La lectura debe acotarse dentro de Redis.
+    """
+    fake = FakeRedis([PRUEBA_EVENT, INFO_EVENT])
+    monkeypatch.setattr(syslog_route, "_get_redis", lambda: fake)
+
+    syslog_route.get_syslog_recent(
+        minutes=360, limit=100,
+        device_ip=None, device_name=None, device_type=None, site=None,
+        severity=None, search=None,
+    )
+    assert fake.last_num == syslog_route._SCAN_LIMIT
+
+    fake.last_num = None
+    syslog_route.get_syslog_summary(minutes=360, limit=30)
+    assert fake.last_num == syslog_route._SCAN_LIMIT
+
+    fake.last_num = None
+    syslog_route.get_syslog_important(minutes=360, limit=100, take=50)
+    assert fake.last_num == syslog_route._SCAN_LIMIT
 
 
 def _load_log_monitor():

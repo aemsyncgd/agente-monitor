@@ -7,7 +7,10 @@
   import EmptyState from '$lib/components/ui/EmptyState.svelte';
   import { snapshot } from '$lib/stores/snapshot';
   import { chartColor } from '$lib/utils/series';
-  import { formatBps } from '$lib/utils/format';
+  import { formatBps, formatTrafficGbps } from '$lib/utils/format';
+
+  const formatTrafficValue = (value: unknown): string =>
+    formatTrafficGbps(typeof value === 'number' ? value : Number(value));
 
   $: trafficSeries = $snapshot.series.filter((series) => series.id.startsWith('traffic:'));
   $: chartSeries = trafficSeries.filter((series) => series.id.endsWith('-rx'));
@@ -20,8 +23,8 @@
     return {
       label: rx.label,
       color: chartColor(index),
-      rx: rxNow === undefined ? '—' : formatBps(rxNow * 1e9),
-      tx: txNow === undefined ? '—' : formatBps(txNow * 1e9)
+      rx: rxNow === undefined ? '—' : formatTrafficGbps(rxNow),
+      tx: txNow === undefined ? '—' : formatTrafficGbps(txNow)
     };
   });
 </script>
@@ -45,7 +48,7 @@
         {/if}
       </div>
       {#if chartSeries.length}
-        <TrendChart series={chartSeries} height={250} showLegend={false} />
+        <TrendChart series={chartSeries} height={250} showLegend={false} valueFormat={formatTrafficValue} />
         <table class="mt-3 w-full text-left text-[11px]" aria-label="Tráfico por interfaz">
           <thead class="text-[10px] uppercase tracking-wide text-surface-500">
             <tr class="border-b border-white/10">

@@ -413,19 +413,33 @@ def main():
         logger.error("TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID no configurados")
         sys.exit(1)
 
-    bot = create_bot(config_path)
+    # Dos pollers con el mismo token provocan 409 Conflict y comandos perdidos.
+    from .instance_lock import FileLock
 
-    import signal
-    shutdown = threading.Event()
+    lock = FileLock("telegram-bot")
+    if not lock.acquire():
+        logger.error(
+            "Ya hay un bot de Telegram corriendo en este host; esta instancia "
+            "termina para evitar 409 Conflict."
+        )
+        sys.exit(1)
 
-    def signal_handler(signum, frame):
-        logger.info(f"Signal {signum}, stopping bot...")
-        shutdown.set()
-        bot.stop()
+    try:
+        bot = create_bot(config_path)
 
-    signal.signal(signal.SIGINT, signal_handler)
-    signal.signal(signal.SIGTERM, signal_handler)
-    bot.run_sync()
+        import signal
+        shutdown = threading.Event()
+
+        def signal_handler(signum, frame):
+            logger.info(f"Signal {signum}, stopping bot...")
+            shutdown.set()
+            bot.stop()
+
+        signal.signal(signal.SIGINT, signal_handler)
+        signal.signal(signal.SIGTERM, signal_handler)
+        bot.run_sync()
+    finally:
+        lock.release()
 
 
 if __name__ == "__main__":

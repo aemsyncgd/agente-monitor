@@ -11,6 +11,7 @@ EnvironmentFile=@PROJECT_DIR@/.env.ia
 ExecStart=@PROJECT_DIR@/venv/bin/python3 -m src.scheduler_cli
 Restart=always
 RestartSec=10
+MemoryMax=2G
 TimeoutStopSec=30
 KillSignal=SIGTERM
 

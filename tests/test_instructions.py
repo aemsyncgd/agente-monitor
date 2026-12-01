@@ -2,7 +2,12 @@
 import os
 import json
 import tempfile
-from src.ai.instructions import InstructionManager, InstructionType, DEFAULT_INSTRUCTIONS
+from src.ai.instructions import (
+    InstructionManager,
+    InstructionType,
+    DEFAULT_INSTRUCTIONS,
+    record_run_atomic,
+)
 
 
 def test_default_instructions():
@@ -112,3 +117,39 @@ def test_to_summary():
     assert "enabled" in summary[0]
 
     os.remove(path)
+
+
+def test_record_run_atomic_only_touches_target_entry(tmp_path):
+    path = str(tmp_path / "instructions.json")
+    InstructionManager(path)
+
+    # Otro proceso (el agente IA) actualiza otra entrada directamente.
+    data = json.loads(open(path, encoding="utf-8").read())
+    for item in data:
+        if item["id"] == "detect_anomaly":
+            item["last_result"] = "cambiado-por-agente"
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+    antes = {i["id"]: i.get("run_count", 0) for i in data}
+
+    assert record_run_atomic("send_report", "sent at 08:00", path) is True
+
+    after = {i["id"]: i for i in json.loads(open(path, encoding="utf-8").read())}
+    assert after["detect_anomaly"]["last_result"] == "cambiado-por-agente"
+    assert after["send_report"]["last_result"] == "sent at 08:00"
+    assert after["send_report"]["run_count"] == antes["send_report"] + 1
+
+
+def test_mutar_no_pisa_cambios_de_otro_proceso(tmp_path):
+    """Dos procesos comparten el JSON: mutar debe releer antes de guardar."""
+    path = str(tmp_path / "instructions.json")
+    a = InstructionManager(path)   # copia en memoria (como el proceso API)
+    b = InstructionManager(path)   # otro proceso
+
+    assert b.update_params("send_report", {"send_times": ["08:00", "20:45"]})
+    # `a` aún tiene la copia vieja, pero al mutar otra entrada debe releer.
+    assert a.set_enabled("detect_anomaly", False)
+
+    data = {i["id"]: i for i in json.loads(open(path, encoding="utf-8").read())}
+    assert data["send_report"]["params"]["send_times"] == ["08:00", "20:45"]
+    assert data["detect_anomaly"]["enabled"] is False

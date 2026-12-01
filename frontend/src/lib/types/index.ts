@@ -204,6 +204,40 @@ export interface LegacyTvConfig {
   refresh_seconds: number;
 }
 
+/** Configuración de escaneo de OLTs en tiempo real */
+export interface ScanningField {
+  key: keyof ScanningConfig;
+  label: string;
+  step: number | string;
+  type: 'number' | 'range' | 'boolean';
+  min?: number;
+  max?: number;
+}
+
+export interface ScanningConfig {
+  scanIntervalSeconds: number;      // Intervalo entre ciclos completos de escaneo
+  walkDelaySeconds: number;         // Retraso entre walks SNMP consecutivos
+  parallelOltScans: number;         // Número de OLTs a escanear en paralelo
+  snmpTimeoutSeconds: number;       // Timeout por operación SNMP
+  maxRetries: number;               // Máximo de reintentos SNMP
+  g2bModeEnabled: boolean;          // Usar modo G2B para potencia óptica
+  batchSizeG2B: number;             // Tamaño lote para walks G2B
+}
+
+/** Extensión al DashboardConfig con configuración de escaneo */
+export interface DashboardConfigWithScanning {
+  version: number;
+  updatedAt: string;
+  refreshSeconds: number;
+  thresholds: Thresholds;
+  notifications: { enabled: boolean; channel?: string };
+  tv: TvVisualConfig;
+  widgets: WidgetConfig[];
+  devices: DeviceRef[];
+  legacyTv?: LegacyTvConfig;
+  scanning: ScanningConfig;
+}
+
 export interface DashboardConfig {
   version: number;
   updatedAt: string;
@@ -214,6 +248,47 @@ export interface DashboardConfig {
   widgets: WidgetConfig[];
   devices: DeviceRef[];
   legacyTv?: LegacyTvConfig;
+  scanning: ScanningConfig;
+}
+
+/** Configuración del reporte diario enviado por Telegram (endpoint /api/reporte). */
+export interface ReporteInterfaceConfig {
+  name: string;
+  /** true = se incluye en el gráfico histórico de la ventana no-monitoreo. */
+  analyze: boolean;
+}
+
+export interface ReporteMikrotikConfig {
+  name: string;
+  interfaces: ReporteInterfaceConfig[];
+}
+
+export interface ReporteOltConfig {
+  name: string;
+  ge_interfaces: ReporteInterfaceConfig[];
+  pon_monitoring: boolean;
+}
+
+export interface ReporteConfig {
+  enabled: boolean;
+  schedules: string[];
+  mikrotiks: ReporteMikrotikConfig[];
+  olts: ReporteOltConfig[];
+}
+
+export interface ReporteStatus {
+  enabled: boolean;
+  status: 'active' | 'paused';
+  mikrotiks_configured: number;
+  olts_configured: number;
+  schedules: string[];
+  analyzed_interfaces: number;
+}
+
+export interface ReporteDiscovered {
+  mikrotiks: Array<{ name: string; interfaces: string[] }>;
+  olts: Array<{ name: string; ge_interfaces: string[] }>;
+  error?: string;
 }
 
 export interface AccessEntry {

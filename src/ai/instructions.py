@@ -160,7 +160,7 @@ DEFAULT_INSTRUCTIONS: List[Instruction] = [
         instruction_type=InstructionType.SEND_REPORT,
         enabled=True,
         priority=85,
-        params={"send_times": ["08:00", "12:30", "16:50", "20:50"]},
+        params={"send_times": ["08:00", "12:30", "16:50", "20:45"]},
     ),
     Instruction(
         id="llm_analyze",
@@ -172,6 +172,58 @@ DEFAULT_INSTRUCTIONS: List[Instruction] = [
         params={},
     ),
 ]
+
+
+def _file_lock(path: str):
+    """Lock exclusivo por archivo para escrituras entre procesos."""
+    import contextlib
+    import fcntl
+
+    @contextlib.contextmanager
+    def _locked():
+        lock_path = path + ".lock"
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(lock_path, "a+") as lf:
+            fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+
+    return _locked()
+
+
+def record_run_atomic(inst_id: str, result: str = "ok",
+                      path: str = INSTRUCTIONS_FILE) -> bool:
+    """Registra una ejecución tocando sólo esa entrada del archivo.
+
+    El scheduler (proceso aparte) y el agente IA comparten este JSON. Reescribir
+    el archivo completo en cada `record_run` (que ocurre cada minuto) pisaba los
+    datos del otro proceso; aquí se relee, se actualiza una entrada y se
+    reemplaza el archivo de forma atómica bajo lock.
+    """
+    try:
+        with _file_lock(path):
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            for item in data:
+                if item.get("id") == inst_id:
+                    item["last_run"] = time.time()
+                    item["last_result"] = result
+                    item["run_count"] = int(item.get("run_count", 0)) + 1
+                    break
+            else:
+                return False
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2, ensure_ascii=False)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, path)
+            return True
+    except Exception as e:
+        logger.error(f"Failed to record run for {inst_id}: {e}")
+        return False
 
 
 class InstructionManager:
@@ -200,11 +252,22 @@ class InstructionManager:
         logger.info(f"Initialized {len(self._instructions)} default instructions")
 
     def _save(self):
-        """Persist instructions to file."""
+        """Persist instructions to file (escritura atómica).
+
+        El scheduler y el agente IA pueden registrar ejecuciones a la vez; un
+        `json.dump` directo sobre el archivo podía dejarlo truncado. Se escribe
+        a un temporal y se reemplaza de forma atómica.
+        """
         try:
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
-            with open(self.path, "w", encoding="utf-8") as f:
-                json.dump([inst.to_dict() for inst in self._instructions], f, indent=2, ensure_ascii=False)
+            tmp = self.path + ".tmp"
+            with _file_lock(self.path):
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump([inst.to_dict() for inst in self._instructions], f,
+                              indent=2, ensure_ascii=False)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmp, self.path)
         except Exception as e:
             logger.error(f"Failed to save instructions: {e}")
 
@@ -224,8 +287,26 @@ class InstructionManager:
                 return inst
         return None
 
+    def _reload(self) -> None:
+        """Relee el archivo antes de mutar (varios procesos comparten el JSON).
+
+        El scheduler, el agente IA y la API mantienen cada uno su copia en
+        memoria. Guardar desde una copia cargada al arranque revertía cambios
+        hechos por otro proceso (p. ej. los `send_times` del reporte). Se
+        relee, se aplica el cambio puntual y se guarda.
+        """
+        if not os.path.exists(self.path):
+            return
+        try:
+            with open(self.path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            self._instructions = [Instruction.from_dict(d) for d in data]
+        except Exception as e:
+            logger.warning(f"No se pudo releer {self.path}: {e}")
+
     def set_enabled(self, inst_id: str, enabled: bool) -> bool:
         """Enable or disable an instruction."""
+        self._reload()
         for inst in self._instructions:
             if inst.id == inst_id:
                 inst.enabled = enabled
@@ -236,6 +317,7 @@ class InstructionManager:
 
     def update_params(self, inst_id: str, params: Dict) -> bool:
         """Update parameters for an instruction."""
+        self._reload()
         for inst in self._instructions:
             if inst.id == inst_id:
                 inst.params.update(params)
@@ -246,6 +328,7 @@ class InstructionManager:
 
     def set_priority(self, inst_id: str, priority: int) -> bool:
         """Update priority (0=highest, 100=lowest)."""
+        self._reload()
         for inst in self._instructions:
             if inst.id == inst_id:
                 inst.priority = max(0, min(100, priority))
@@ -260,12 +343,15 @@ class InstructionManager:
                 inst.last_run = time.time()
                 inst.last_result = result
                 inst.run_count += 1
-                self._save()
+                # Escritura focalizada: no reescribir todo el archivo en cada
+                # ejecución (varias por minuto) para no pisar al scheduler.
+                record_run_atomic(inst_id, result, self.path)
                 return
 
     def add_custom(self, name: str, description: str, instruction_type: InstructionType,
                    params: Dict = None, priority: int = 50) -> Instruction:
         """Add a custom instruction."""
+        self._reload()
         inst_id = f"custom_{int(time.time())}"
         inst = Instruction(
             id=inst_id,
@@ -282,6 +368,7 @@ class InstructionManager:
 
     def remove_custom(self, inst_id: str) -> bool:
         """Remove a custom instruction (not built-in ones)."""
+        self._reload()
         built_in = {i.id for i in DEFAULT_INSTRUCTIONS}
         if inst_id in built_in:
             return False

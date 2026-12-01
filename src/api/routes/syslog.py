@@ -65,6 +65,26 @@ def _get_redis():
         raise HTTPException(status_code=503, detail=f"redis-syslog no disponible: {e}")
 
 
+# Tope de eventos leídos del ZSET por request. Con ventanas de hasta 7 días y
+# el volumen real de syslog, `zrangebyscore` sin `num` materializaba cientos de
+# miles de JSON en Python en cada refresco del dashboard (30 s).
+_SCAN_LIMIT = 20000
+
+
+def _recent_events_raw(r, now: float, cutoff: float, num: int = None):
+    """Lee como máximo `num` eventos (los más recientes primero) de `syslog:recent`.
+
+    Acota la lectura dentro de Redis en vez de traer todo el rango y recortar en
+    Python. `zrevrangebyscore` además devuelve el orden que estos endpoints ya
+    aplican con `sorted(..., reverse=True)`, así que el resultado es equivalente
+    con una fracción de memoria y de latencia.
+    """
+    if num is None:
+        num = _SCAN_LIMIT
+    items = r.zrevrangebyscore("syslog:recent", now, cutoff, start=0, num=num)
+    return list(items) if items else []
+
+
 @router.get("/recent")
 def get_syslog_recent(
     minutes: int = Query(60, ge=1, le=10080),
@@ -80,7 +100,7 @@ def get_syslog_recent(
     now = time.time()
     cutoff = now - minutes * 60
     try:
-        items = r.zrangebyscore("syslog:recent", cutoff, now)
+        items = _recent_events_raw(r, now, cutoff)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
     out = []
@@ -120,7 +140,7 @@ def get_syslog_by_device(
     now = time.time()
     cutoff = now - minutes * 60
     try:
-        items = r.zrangebyscore("syslog:recent", cutoff, now)
+        items = _recent_events_raw(r, now, cutoff)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
     out = []
@@ -142,7 +162,7 @@ def get_syslog_summary(minutes: int = Query(60, ge=1, le=10080), limit: int = Qu
     now = time.time()
     cutoff = now - minutes * 60
     try:
-        items = r.zrangebyscore("syslog:recent", cutoff, now)
+        items = _recent_events_raw(r, now, cutoff)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
     events = []
@@ -162,7 +182,12 @@ def get_syslog_summary(minutes: int = Query(60, ge=1, le=10080), limit: int = Qu
         dt = e.get("device_type") or "unknown"
         by_type[dt] = by_type.get(dt, 0) + 1
     recent = sorted(events, key=lambda x: x.get("timestamp", ""), reverse=True)[:limit]
-    return {"ok": True, "window_minutes": minutes, "total": len(events), "by_severity": by_sev, "by_device": by_dev, "by_type": by_type, "recent": recent}
+    return {
+        "ok": True, "window_minutes": minutes, "total": len(events),
+        "truncated": len(items) >= _SCAN_LIMIT,
+        "by_severity": by_sev, "by_device": by_dev, "by_type": by_type,
+        "recent": recent,
+    }
 
 
 @router.get("/queue/len")
@@ -176,10 +201,6 @@ def get_syslog_queue_len():
 
 
 # ==================== PANELES DEL DASHBOARD ====================
-
-# Tope de eventos leídos del ZSET por request: con 24 h de historial la lista
-# puede ser enorme y el panel solo muestra lo más reciente.
-_SCAN_LIMIT = 20000
 
 _GROUP_LABELS = {"mikrotik": "MikroTik · RouterOS", "olt": "OLTs"}
 
@@ -709,7 +730,7 @@ def get_syslog_important(
     now = time.time()
     cutoff = now - minutes * 60
     try:
-        items = r.zrangebyscore("syslog:recent", cutoff, now)
+        items = _recent_events_raw(r, now, cutoff)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
     buckets = {"news": [], "warnings": [], "errors": []}

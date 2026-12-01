@@ -38,11 +38,16 @@ class OltTrafficSampler:
         logger.info(f"OltTrafficSampler: {len(self._collectors)} collectors")
         return len(self._collectors)
 
-    def sample_once(self) -> None:
-        """Una pasada completa de muestreo por todas las OLTs (secuencial)."""
-        for collector in self._collectors:
+    async def sample_once_async(self) -> None:
+        """Una pasada completa de muestreo por todas las OLTs (en paralelo)."""
+        tasks = [collector.sample_traffic() for collector in self._collectors]
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        
+        for result in results:
+            if isinstance(result, Exception):
+                logger.error(f"Traffic sample failed: {result}")
+                continue
             try:
-                result = collector.sample_traffic()
                 if result.metrics:
                     written = self.writer.write_collector_result(result)
                     logger.info(
@@ -52,7 +57,17 @@ class OltTrafficSampler:
                 if result.errors:
                     logger.warning(f"{result.device_name}: {result.errors}")
             except Exception as e:
-                logger.error(f"Traffic sample failed {collector.config.hostname}: {e}")
+                logger.error(f"Traffic sample process failed: {e}")
+
+    def sample_once(self) -> None:
+        """Síncrona: ejecuta sample_once_async en un event loop."""
+        try:
+            asyncio.run(self.sample_once_async())
+        except RuntimeError:
+            # Event loop already running, create a new one
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            loop.run_until_complete(self.sample_once_async())
 
     def run(self, running) -> None:
         """Loop principal: muestreo cada interval_seconds + reload de config."""
@@ -80,7 +95,7 @@ class OltTrafficSampler:
                 now = time.time()
 
             if now - last_sample >= self.interval_seconds:
-                self.sample_once()
+                self.sample_once_async()
                 last_sample = time.time()
 
             time.sleep(min(5, max(1, self.interval_seconds)))
