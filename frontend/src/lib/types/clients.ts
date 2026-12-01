@@ -32,6 +32,8 @@ export interface ClientInfra {
 export interface ClientVitalResult {
   query: string;
   found: boolean;
+  motivo?: string;
+  avisos?: string[];
   ficha?: ClientFicha | null;
   historico_30d?: ClientHistory | null;
   infraestructura?: ClientInfra[];

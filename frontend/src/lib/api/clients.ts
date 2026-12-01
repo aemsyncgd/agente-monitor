@@ -46,3 +46,17 @@ export async function fetchClientDetail(
   });
   return payload.results?.[0] ?? null;
 }
+
+/** Export batch: full detail for all visible queries (1 row per result). */
+export async function fetchClientsFullBatch(
+  queries: string[],
+  signal?: AbortSignal
+): Promise<ClientVitalResult[]> {
+  const payload = await apiFetch<ClientVitalResponse>('/api/clientes/vital/batch', {
+    method: 'POST',
+    body: { queries, include_history: true, include_infra: true },
+    signal,
+    timeoutMs: 30_000
+  });
+  return Array.isArray(payload.results) ? payload.results : [];
+}
