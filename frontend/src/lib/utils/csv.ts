@@ -1,6 +1,6 @@
 import type { ClientVitalResult } from '$lib/types/clients';
 
-const BASE_COLUMNS = ['query', 'found', 'motivo', 'avisos'];
+const BASE_COLUMNS = ['query', 'found', 'motivo', 'avisos', 'candidatos', 'fuente', 'advertencia'];
 
 const PREFERRED_FICHA_COLUMNS = [
   'serial_onu', 'nombre', 'documento',
@@ -43,8 +43,11 @@ function stringifyValue(value: unknown): string {
 export function csvEscapeCell(value: unknown): string {
   let text = stringifyValue(value);
   if (text === '') return '';
-  // Spreadsheet formula injection guard: prefix risky leading chars.
-  if (/^[=+\-@\t\r]/.test(text)) {
+  // Spreadsheet formula injection guard: inspect trimmed leading char, but
+  // do not neutralize legitimate negative numeric values (e.g. -20.5 dBm).
+  const trimmed = text.trimStart();
+  const isNegativeNumber = /^-?\d+(\.\d+)?$/.test(trimmed);
+  if (/^[=+\-@\t\r]/.test(trimmed) && !isNegativeNumber) {
     text = `'${text}`;
   }
   if (/[",\n\r]/.test(text)) {
@@ -73,6 +76,9 @@ function rowValue(result: ClientVitalResult, column: string): unknown {
   if (column === 'found') return Boolean(result?.found);
   if (column === 'motivo') return result?.motivo ?? '';
   if (column === 'avisos') return Array.isArray(result?.avisos) ? result.avisos.join('|') : '';
+  if (column === 'candidatos') return result?.candidatos ?? '';
+  if (column === 'fuente') return result?.fuente ?? '';
+  if (column === 'advertencia') return result?.advertencia ?? '';
 
   const ficha = isPlainObject(result?.ficha) ? result.ficha : null;
   const history = isPlainObject(result?.historico_30d) ? result.historico_30d : null;

@@ -47,3 +47,34 @@ test('buildClientsCsv unions ficha keys and includes infra/history json', () => 
   assert.ok(lines[2].includes('B2'));
   assert.ok(lines[2].includes('false'));
 });
+
+test('csvEscapeCell handles formula injection without mangling negative numbers', () => {
+  assert.equal(csvEscapeCell('=SUM(1,2)'), "\"'=SUM(1,2)\"");
+  assert.equal(csvEscapeCell(' =SUM(1,2)'), "\"' =SUM(1,2)\"");
+  assert.equal(csvEscapeCell('@cmd'), "'@cmd");
+  assert.equal(csvEscapeCell('-20.5'), '-20.5');
+  assert.equal(csvEscapeCell(-20.5), '-20.5');
+});
+
+test('buildClientsCsv includes result metadata and keeps found=false detail empty', () => {
+  const csv = buildClientsCsv([
+    {
+      query: 'M1',
+      found: false,
+      motivo: 'mac_ambigua',
+      candidatos: 3,
+      fuente: 'olt_fdb',
+      advertencia: 'ambigua',
+      ficha: null,
+      historico_30d: {},
+      infraestructura: []
+    }
+  ] as any);
+  const lines = csv.replace(/^\uFEFF/, '').split('\n');
+  assert.ok(lines[0].includes('candidatos'));
+  assert.ok(lines[0].includes('fuente'));
+  assert.ok(lines[0].includes('advertencia'));
+  assert.ok(lines[1].includes('mac_ambigua'));
+  assert.ok(lines[1].includes('olt_fdb'));
+  assert.ok(lines[1].includes('ambigua'));
+});

@@ -34,6 +34,9 @@ export interface ClientVitalResult {
   found: boolean;
   motivo?: string;
   avisos?: string[];
+  candidatos?: number;
+  fuente?: string;
+  advertencia?: string;
   ficha?: ClientFicha | null;
   historico_30d?: ClientHistory | null;
   infraestructura?: ClientInfra[];
