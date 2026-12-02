@@ -6,10 +6,15 @@
 import { TRAFFIC_MAX_POINTS } from '$lib/config/traffic';
 import type {
   AlertInfo,
+  ClientLogEvent,
+  ClientOnuEventType,
   DashboardConfig,
   DeviceRef,
+  EquipmentLogEvent,
+  EquipmentLogGroup,
   Health,
   LegacyTvConfig,
+  LogSeverity,
   MikrotikInfo,
   NodeInfo,
   OnuInfo,
@@ -334,6 +339,122 @@ export function adaptAnomalies(payload: unknown): AlertInfo[] {
       timestamp: toIso(pick(item, ['time', 'timestamp']))
     };
   });
+}
+
+// ── Logs de equipos y clientes (syslog) ───────────────────────────────────────
+
+/** Tipos de evento de ONU que pertenecen a la sección Clientes. */
+export const CLIENT_ONU_TYPES: ClientOnuEventType[] = ['dying_gasp', 'port_los', 'offline', 'online'];
+
+function isClientOnuType(value: string): value is ClientOnuEventType {
+  return (CLIENT_ONU_TYPES as string[]).includes(value);
+}
+
+function logSeverity(value: unknown): LogSeverity {
+  const raw = text(value).toLowerCase();
+  if (raw === 'danger' || raw === 'high' || raw === 'critical' || raw === 'crit') return 'critical';
+  if (raw === 'warning' || raw === 'warn') return 'warning';
+  return 'info';
+}
+
+function logGroup(value: unknown): EquipmentLogGroup {
+  const raw = text(value).toLowerCase();
+  if (raw === 'mikrotik' || raw === 'olt') return raw;
+  return 'other';
+}
+
+function syslogRows(payload: unknown): Row[] {
+  const bag = row(payload);
+  const events = bag.events;
+  if (Array.isArray(events)) return events.map(row);
+  return rowsOf(payload);
+}
+
+/** Eventos funcionales de equipos; los eventos de ONU se muestran en Clientes. */
+export function adaptSyslogEvents(payload: unknown): EquipmentLogEvent[] {
+  return syslogRows(payload)
+    .map((item): EquipmentLogEvent | null => {
+      const type = text(pick(item, ['type']), 'generic');
+      if (isClientOnuType(type)) return null;
+      const device = text(pick(item, ['device', 'device_name', 'device_ip', 'host']), 'Equipo');
+      const lastSeen = toIso(pick(item, ['last_seen', 'lastSeen', 'timestamp']));
+      const title = text(pick(item, ['title']), `Evento de ${device}`);
+      return {
+        id: text(pick(item, ['key']), `syslog:${device}:${type}:${lastSeen}`),
+        severity: logSeverity(pick(item, ['sev', 'severity'])),
+        device,
+        deviceIp: text(pick(item, ['device_ip'])) || undefined,
+        type,
+        title,
+        sample: text(pick(item, ['sample', 'message'])),
+        count: Math.max(1, number(pick(item, ['count']), 1)),
+        firstSeen: toIso(pick(item, ['first_seen']), lastSeen),
+        lastSeen,
+        group: logGroup(pick(item, ['group']))
+      } satisfies EquipmentLogEvent;
+    })
+    .filter((item): item is EquipmentLogEvent => item !== null);
+}
+
+/** Eventos de ONU que afectan a clientes: Dying Gasp, LOS, Offline y Online. */
+export function adaptClientLogEventsFromSyslog(payload: unknown): ClientLogEvent[] {
+  return syslogRows(payload)
+    .map((item): ClientLogEvent | null => {
+      const type = text(pick(item, ['type']), 'generic');
+      if (!isClientOnuType(type)) return null;
+      const device = text(pick(item, ['device', 'device_name', 'device_ip', 'host']), 'Equipo');
+      const pon = text(pick(item, ['pon_port']));
+      const sample = text(pick(item, ['sample', 'message']));
+      return {
+        id: text(pick(item, ['key']), `syslog:${device}:${type}:${text(pick(item, ['last_seen']))}`),
+        severity: logSeverity(pick(item, ['sev', 'severity'])),
+        device,
+        deviceIp: text(pick(item, ['device_ip'])) || undefined,
+        type,
+        title: text(pick(item, ['title']), `Evento de ONU en ${device}`),
+        detail: [pon ? `PON ${pon}` : '', sample].filter(Boolean).join(' · '),
+        count: Math.max(1, number(pick(item, ['count']), 1)),
+        lastSeen: toIso(pick(item, ['last_seen', 'lastSeen', 'timestamp'])),
+        group: logGroup(pick(item, ['group']))
+      } satisfies ClientLogEvent;
+    })
+    .filter((item): item is ClientLogEvent => item !== null);
+}
+
+/**
+ * Equipos sin respuesta ICMP en este momento. El syslog no siempre llega de
+ * los MikroTik/OLT caídos, así que el estado de ping completa la sección
+ * Equipos con las fallas activas (p. ej. una sede completa sin enlace).
+ */
+export function adaptPingDownEvents(payload: unknown): EquipmentLogEvent[] {
+  const bag = row(payload);
+  const items = Array.isArray(bag.targets) ? bag.targets : rowsOf(payload);
+  const now = new Date().toISOString();
+  return items
+    .map((item): EquipmentLogEvent | null => {
+      if (item.enabled === false) return null;
+      if (number(pick(item, ['status']), 1) !== 0) return null;
+      const device = text(pick(item, ['name']), 'Equipo');
+      const ip = text(pick(item, ['ip']));
+      const loss = number(pick(item, ['loss']), 100);
+      const type = text(pick(item, ['type'])).toLowerCase();
+      return {
+        id: `ping:${device}:${ip}`,
+        severity: 'critical',
+        device,
+        deviceIp: ip || undefined,
+        type: 'ping_down',
+        title: 'Equipo sin respuesta (ping)',
+        sample: [ip ? `IP ${ip}` : '', `Pérdida ${loss}%`, 'Estado actual']
+          .filter(Boolean)
+          .join(' · '),
+        count: 1,
+        firstSeen: now,
+        lastSeen: now,
+        group: type === 'olt' ? 'olt' : 'mikrotik'
+      } satisfies EquipmentLogEvent;
+    })
+    .filter((item): item is EquipmentLogEvent => item !== null);
 }
 
 // ── Series temporales ─────────────────────────────────────────────────────────

@@ -118,6 +118,51 @@ export interface AlertInfo {
   timestamp: string;
 }
 
+/** Evento funcional de un equipo (MikroTik, switch u OLT) proveniente de syslog. */
+export type LogSeverity = 'critical' | 'warning' | 'info';
+
+export type EquipmentLogGroup = 'mikrotik' | 'olt' | 'other';
+
+export interface EquipmentLogEvent {
+  id: string;
+  severity: LogSeverity;
+  device: string;
+  deviceIp?: string;
+  type: string;
+  title: string;
+  sample: string;
+  count: number;
+  firstSeen: string;
+  lastSeen: string;
+  group: EquipmentLogGroup;
+}
+
+export type ClientOnuEventType = 'dying_gasp' | 'port_los' | 'offline' | 'online';
+
+export interface ClientLogEvent {
+  id: string;
+  severity: LogSeverity;
+  device: string;
+  deviceIp?: string;
+  type: ClientOnuEventType;
+  title: string;
+  detail: string;
+  count: number;
+  lastSeen: string;
+  group: EquipmentLogGroup;
+}
+
+/** Resultado combinado de la página Logs: equipos + clientes. */
+export interface LogsPayload {
+  equipment: EquipmentLogEvent[];
+  clientsSyslog: ClientLogEvent[];
+  clientsOptical: AlertInfo[];
+  warnings: string[];
+  windowMinutes: number;
+  scanned: number;
+  truncated: boolean;
+}
+
 export interface SeriesPoint {
   time: number;
   value: number;

@@ -543,7 +543,10 @@ def get_syslog_events(
         "ok": True,
         "window_minutes": minutes,
         "scanned": len(events),
-        "truncated": len(events) >= _SCAN_LIMIT,
+        # También hay truncamiento cuando la ventana produce más grupos que el
+        # ``limit`` pedido: antes solo se miraba el tope de escaneo (20 000),
+        # que nunca se alcanza porque el ZSET se recorta a 10 000.
+        "truncated": len(events) >= _SCAN_LIMIT or len(items) > limit,
         "labels": _GROUP_LABELS,
         "counts": counts,
         "events": items[:limit],

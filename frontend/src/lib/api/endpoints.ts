@@ -4,13 +4,16 @@ import { ApiError, apiFetch, apiWithDemo, isBackendDegraded, type RequestOptions
 import * as demo from './demo';
 import {
   adaptAnomalies,
+  adaptClientLogEventsFromSyslog,
   adaptInventory,
   adaptLegacyTvConfig,
   adaptMikrotikMetrics,
   adaptOltMetrics,
   adaptOptical,
   adaptPing,
+  adaptPingDownEvents,
   adaptSeriesHistory,
+  adaptSyslogEvents,
   appendDiscoveredDevices,
   mergeConfig,
   adaptNodes,
@@ -28,12 +31,14 @@ import {
 } from '$lib/config/traffic';
 import type {
   AccessEntry,
+  AlertInfo,
   ApiResult,
   DashboardConfig,
   DashboardSnapshot,
   DataSource,
   DeviceRef,
   LinkInfo,
+  LogsPayload,
   MikrotikInfo,
   NodeInfo,
   PingTarget,
@@ -238,6 +243,75 @@ export async function fetchSnapshot(signal?: AbortSignal): Promise<ApiResult<Das
     warnings: [...warnings, ...traffic.warnings]
   };
   return { data: snapshot, source };
+}
+
+/**
+ * Datos de la página Logs: eventos de equipos (syslog) y de clientes
+ * (eventos ONU + anomalías ópticas). Cada endpoint falla por separado para
+ * que un colector caído no deje la pantalla vacía.
+ */
+export async function fetchLogs(minutes: number, signal?: AbortSignal): Promise<ApiResult<LogsPayload>> {
+  const options: RequestOptions = { signal };
+  const limit = 2000; // máximo que acepta /api/v1/syslog/events
+  const [syslog, anomalies, ping] = await Promise.allSettled([
+    apiWithDemo<unknown>(
+      `/api/v1/syslog/events?minutes=${minutes}&limit=${limit}`,
+      () => ({ events: [] as unknown[] }),
+      options
+    ),
+    apiWithDemo<unknown>('/api/v1/anomalies/recent?limit=100', demo.demoAlerts, options),
+    apiWithDemo<unknown>('/api/ping/status', () => ({ targets: [] as unknown[] }), options)
+  ]);
+
+  const warnings: string[] = [];
+  let equipment: LogsPayload['equipment'] = [];
+  let clientsSyslog: LogsPayload['clientsSyslog'] = [];
+  let scanned = 0;
+  let truncated = false;
+  let source: DataSource = 'real';
+
+  if (syslog.status === 'fulfilled') {
+    const raw = syslog.value.data as Record<string, unknown> | null;
+    equipment = adaptSyslogEvents(raw);
+    clientsSyslog = adaptClientLogEventsFromSyslog(raw);
+    scanned = typeof raw?.scanned === 'number' ? raw.scanned : 0;
+    const total = typeof raw?.events_total === 'number' ? raw.events_total : 0;
+    truncated = Boolean(raw?.truncated) || total > limit;
+    if (syslog.value.source === 'demo') {
+      source = 'demo';
+      warnings.push('Datos simulados en /api/v1/syslog/events');
+    }
+  } else {
+    warnings.push('No se pudieron cargar los logs de equipos.');
+  }
+
+  // Las fallas activas de ping se suman a Equipos. Sin esto, una sede caída
+  // que no alcanza a enviar syslog (SISAL) quedaría invisible en la página.
+  if (ping.status === 'fulfilled') {
+    equipment = [...equipment, ...adaptPingDownEvents(ping.value.data)];
+    if (ping.value.source === 'demo') {
+      source = 'demo';
+      warnings.push('Datos simulados en /api/ping/status');
+    }
+  } else {
+    warnings.push('No se pudo consultar el estado de ping de los equipos.');
+  }
+
+  let clientsOptical: AlertInfo[] = [];
+  if (anomalies.status === 'fulfilled') {
+    clientsOptical = adaptAnomalies(anomalies.value.data);
+    if (anomalies.value.source === 'demo') {
+      source = 'demo';
+      warnings.push('Datos simulados en /api/v1/anomalies/recent');
+    }
+  } else {
+    warnings.push('No se pudieron cargar las anomalías de clientes.');
+  }
+
+  return {
+    data: { equipment, clientsSyslog, clientsOptical, warnings, windowMinutes: minutes, scanned, truncated },
+    source
+  };
 }
 
 export async function fetchConfig(signal?: AbortSignal): Promise<ApiResult<DashboardConfig>> {

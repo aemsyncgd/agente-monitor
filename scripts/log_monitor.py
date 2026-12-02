@@ -10,7 +10,7 @@ import json
 import time
 import os
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 import redis
 from redis.exceptions import ConnectionError as RedisConnectionError
@@ -33,6 +33,17 @@ REDIS_QUEUE = "cola_logs_para_llm"
 TAIL_SLEEP = 0.1
 NODES_YAML = "/home/server/agente-monitor/config/nodes.yaml"
 LLM_CONFIG = "/home/server/agente-monitor/config/llm_config.json"
+
+# Al arrancar, Redis solo tendría eventos nuevos: el tail salta al EOF. Con
+# este backfill se recuperan los últimos minutos del archivo para que un
+# reinicio no oculte fallos recientes (p. ej. un netwatch "down").
+BACKFILL_MINUTES = max(0, int(os.getenv("SYSLOG_BACKFILL_MINUTES", "1440")))
+BACKFILL_MAX_BYTES = max(0, int(os.getenv("SYSLOG_BACKFILL_MAX_BYTES", str(64 * 1024 * 1024))))
+# El rsyslog de este host escribe la hora local con sufijo "+00:00". Con
+# "local" se interpreta como hora local del servidor (la misma zona del tail);
+# "utc" respeta el offset real para productores correctamente sincronizados.
+BACKFILL_TS_MODE = os.getenv("SYSLOG_BACKFILL_TS_MODE", "local").lower()
+BACKFILL_DONE = {"done": False}
 
 # Rendimiento: agrupa escrituras en Redis y evita trabajo por línea
 BATCH_MAX = 500                    # eventos máximos por pipeline
@@ -256,9 +267,27 @@ def procesar_log(linea):
         if isinstance(valor, str) and valor.endswith(":"):
             log_data[campo] = valor.rstrip(":")
 
+    # El archivo declara "+00:00" pero escribe hora local (ver
+    # _timestamp_a_epoch). Se guarda la hora local sin offset para que el
+    # navegador del operador la muestre igual que el reloj del servidor.
+    ts_evento = _timestamp_a_epoch(log_data)
+    if ts_evento is not None:
+        log_data["timestamp"] = datetime.fromtimestamp(ts_evento).isoformat()
+
     # 95%+ del syslog es "pppoe,ppp,debug,packet": no aporta a la detección
     if es_linea_debug(log_data):
         return None
+
+    # Identidad estable del evento: permite deduplicar entre el tail en vivo y
+    # el backfill, que escriben processed_at distinto para la misma línea.
+    estable = {
+        clave: log_data.get(clave)
+        for clave in ("timestamp", "fromip", "host", "facility",
+                      "severity", "tag", "program", "message")
+    }
+    ref = hashlib.sha1(
+        json.dumps(estable, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()[:32]
 
     fromip = log_data.get('fromip') or log_data.get('host') or ''
     device_info = DEVICE_MAP.get(fromip, {})
@@ -274,6 +303,7 @@ def procesar_log(linea):
     enriched['severity_effective'] = effective_severity(
         enriched.get('tag'), enriched.get('severity')
     )
+    enriched['ref'] = ref
 
     # Solo se guardan eventos relevantes (antes se guardaba todo el flujo)
     if not es_evento_relevante(enriched):
@@ -283,6 +313,7 @@ def procesar_log(linea):
         "json": json.dumps(enriched, ensure_ascii=False),
         "ts": time.time(),
         "ip": fromip,
+        "ref": ref,
     }
 
 
@@ -347,10 +378,41 @@ def _evento_para_pipeline(ev):
     })
 
 
-def flush_lote(redis_client, lote):
-    """Escribe un lote de eventos en un único pipeline de Redis."""
+def flush_lote(redis_client, lote, solo_redis=False):
+    """Escribe un lote de eventos en un único pipeline de Redis.
+
+    ``solo_redis`` se usa en el backfill de arranque: recupera el histórico
+    reciente para el panel sin re-archivar eventos ya vistos ni inundar la
+    cola del LLM / el pipeline de incidencias con datos viejos.
+    """
     if not lote:
         return
+
+    # Deduplicación entre el tail en vivo y el backfill: ambos escriben el
+    # mismo evento con processed_at distinto, así que ZADD no basta. El índice
+    # syslog:seen guarda una identidad estable por 7 días. Los lotes sin ref
+    # (pruebas o llamadas legadas) se procesan como antes.
+    if all(ev.get("ref") for ev in lote):
+        pipe = redis_client.pipeline(transaction=False)
+        for ev in lote:
+            pipe.zscore("syslog:seen", ev["ref"])
+        ya_vistos = pipe.execute()
+        vistos_lote = set()
+        nuevos = []
+        for ev, score in zip(lote, ya_vistos):
+            if score is not None or ev["ref"] in vistos_lote:
+                continue
+            vistos_lote.add(ev["ref"])
+            nuevos.append(ev)
+        lote = nuevos
+        if not lote:
+            return
+        pipe = redis_client.pipeline(transaction=False)
+        pipe.zadd("syslog:seen", {ev["ref"]: ev["ts"] for ev in lote}, nx=True)
+        pipe.zremrangebyscore("syslog:seen", 0, time.time() - 7 * 24 * 3600)
+        pipe.expire("syslog:seen", 7 * 24 * 3600)
+        pipe.execute()
+
     try:
         pipe = redis_client.pipeline(transaction=False)
         pipe.zadd('syslog:recent', {ev["json"]: ev["ts"] for ev in lote})
@@ -368,13 +430,16 @@ def flush_lote(redis_client, lote):
             pipe.expire(key, 60*60*24*30)  # 30 días
 
         # Solo encolar para el LLM si está habilitado: si está apagado no hay
-        # consumidor y la cola crecía sin límite.
-        if llm_habilitado():
+        # consumidor y la cola crecía sin límite. El backfill nunca encola.
+        if not solo_redis and llm_habilitado():
             pipe.lpush(REDIS_QUEUE, *(ev["json"] for ev in lote))
 
         pipe.execute()
     except Exception as e:
         logger.error(f"Error guardando lote en Redis: {e}")
+
+    if solo_redis:
+        return
 
     # Archivo duradero + pipeline de casos. Van en `try` separado: un fallo al
     # correlacionar no debe tirar los eventos ya escritos en Redis.
@@ -390,6 +455,89 @@ def flush_lote(redis_client, lote):
             )
     except Exception as e:
         logger.error(f"Error alimentando pipeline de incidencias: {e}")
+
+
+# ==================== BACKFILL AL ARRANCAR ====================
+def _timestamp_a_epoch(raw):
+    """Convierte el ``timestamp`` ISO del archivo a epoch real.
+
+    El productor de ``all.jsonl`` escribe hora local con sufijo ``+00:00``;
+    interpretarlo como UTC desplazaría los eventos 4 h y los sacaría de las
+    ventanas cortas del API. ``SYSLOG_BACKFILL_TS_MODE=utc`` desactiva esta
+    corrección para archivos con offset real.
+    """
+    valor = raw.get("timestamp") or raw.get("processed_at")
+    if not valor:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(valor).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    if BACKFILL_TS_MODE == "local" and dt.utcoffset() == timedelta(0):
+        return dt.replace(tzinfo=None).timestamp()
+    return dt.timestamp()
+
+
+def backfill_desde_archivo(redis_client, backfill_minutes, log_file=LOG_FILE):
+    """Carga en Redis los eventos de los últimos ``backfill_minutes`` minutos.
+
+    El tail salta al EOF, así que sin este paso un reinicio dejaba fuera del
+    API los fallos recientes. Se lee como máximo ``BACKFILL_MAX_BYTES`` desde
+    el final del archivo (que no está garantizado en orden cronológico) y se
+    filtra por el ``timestamp`` real de cada evento. Solo escribe en Redis:
+    no re-archiva ni alimenta el pipeline de incidencias ni la cola del LLM.
+    """
+    if backfill_minutes <= 0 or not os.path.exists(log_file):
+        return 0
+
+    cutoff = time.time() - backfill_minutes * 60
+    tamano = os.path.getsize(log_file)
+    inicio = max(0, tamano - BACKFILL_MAX_BYTES) if BACKFILL_MAX_BYTES > 0 else 0
+
+    insertados = 0
+    lote = []
+    with open(log_file, "r", encoding="utf-8", errors="ignore") as f:
+        if inicio:
+            f.seek(inicio)
+            f.readline()  # descarta la primera línea (posible corte a medias)
+        for linea in f:
+            try:
+                raw = json.loads(linea)
+            except (TypeError, ValueError):
+                continue
+
+            ts = _timestamp_a_epoch(raw)
+            if ts is None or ts < cutoff:
+                continue
+
+            ev = procesar_log(linea)
+            if ev is None:
+                continue
+
+            # ``procesar_log`` sella processed_at=ahora y ts=ahora. Para que el
+            # ZSET quede ordenado y el backfill sea idempotente se conserva el
+            # instante real del evento, en hora local como el tail en vivo.
+            enriched = json.loads(ev["json"])
+            momento = datetime.fromtimestamp(ts).isoformat()
+            enriched["processed_at"] = momento
+            enriched["timestamp"] = momento
+            ev["json"] = json.dumps(enriched, ensure_ascii=False)
+            ev["ts"] = ts
+
+            lote.append(ev)
+            if len(lote) >= BATCH_MAX:
+                flush_lote(redis_client, lote, solo_redis=True)
+                insertados += len(lote)
+                lote = []
+
+    flush_lote(redis_client, lote, solo_redis=True)
+    insertados += len(lote)
+    logger.info(
+        f"📚 Backfill: {insertados} eventos recientes cargados "
+        f"(ventana {backfill_minutes} min)"
+    )
+    return insertados
+
 
 # ==================== TAIL CON DETECCIÓN DE ROTACIÓN ====================
 def tail_log(redis_client):
@@ -447,6 +595,12 @@ def main():
     while True:
         try:
             redis_client = get_redis_client()
+            if not BACKFILL_DONE["done"]:
+                try:
+                    backfill_desde_archivo(redis_client, BACKFILL_MINUTES)
+                except Exception as e:
+                    logger.error(f"Backfill falló: {e}")
+                BACKFILL_DONE["done"] = True
             tail_log(redis_client)
         except KeyboardInterrupt:
             logger.info("⛔ Monitor detenido por usuario")

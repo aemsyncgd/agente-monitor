@@ -22,6 +22,9 @@ env/
 # === Logs (contienen IPs y datos de dispositivos) ===
 logs/
 src/logs/
+# La ruta de la página Logs del SPA no es un directorio de logs de datos.
+!frontend/src/routes/logs/
+!frontend/src/routes/logs/**
 
 # === Modelos ML (archivos grandes, binarios) ===
 models/*.pt
