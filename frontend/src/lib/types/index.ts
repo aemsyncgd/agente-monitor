@@ -137,14 +137,39 @@ export interface EquipmentLogEvent {
   group: EquipmentLogGroup;
 }
 
-export type ClientOnuEventType = 'dying_gasp' | 'port_los' | 'offline' | 'online';
+export type ClientOnuEventType =
+  | 'dying_gasp'
+  | 'port_los'
+  | 'offline'
+  | 'online'
+  | 'bip8'
+  | 'register'
+  | 'deregister';
+
+/** Sesiones y credenciales PPPoE de abonados: también son eventos de cliente. */
+export type ClientPppoeEventType =
+  | 'auth_fail'
+  | 'pppoe_conn'
+  | 'pppoe_auth'
+  | 'pppoe_close';
+
+export type ClientLogEventType =
+  | ClientOnuEventType
+  | ClientPppoeEventType
+  | 'login'
+  | 'logout'
+  | 'generic';
+
+/** Sección de la página Logs a la que pertenece un evento de cliente. */
+export type ClientLogCategory = 'ONU' | 'PPPoE';
 
 export interface ClientLogEvent {
   id: string;
   severity: LogSeverity;
   device: string;
   deviceIp?: string;
-  type: ClientOnuEventType;
+  type: ClientLogEventType;
+  category: ClientLogCategory;
   title: string;
   detail: string;
   count: number;

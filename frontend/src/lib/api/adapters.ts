@@ -6,8 +6,11 @@
 import { TRAFFIC_MAX_POINTS } from '$lib/config/traffic';
 import type {
   AlertInfo,
+  ClientLogCategory,
   ClientLogEvent,
+  ClientLogEventType,
   ClientOnuEventType,
+  ClientPppoeEventType,
   DashboardConfig,
   DeviceRef,
   EquipmentLogEvent,
@@ -344,10 +347,59 @@ export function adaptAnomalies(payload: unknown): AlertInfo[] {
 // ── Logs de equipos y clientes (syslog) ───────────────────────────────────────
 
 /** Tipos de evento de ONU que pertenecen a la sección Clientes. */
-export const CLIENT_ONU_TYPES: ClientOnuEventType[] = ['dying_gasp', 'port_los', 'offline', 'online'];
+export const CLIENT_ONU_TYPES: ClientOnuEventType[] = [
+  'dying_gasp',
+  'port_los',
+  'offline',
+  'online',
+  'bip8',
+  'register',
+  'deregister'
+];
+
+/** Sesiones y credenciales PPPoE de abonados: también son eventos de cliente. */
+export const CLIENT_PPPOE_TYPES: ClientPppoeEventType[] = [
+  'auth_fail',
+  'pppoe_conn',
+  'pppoe_auth',
+  'pppoe_close'
+];
 
 function isClientOnuType(value: string): value is ClientOnuEventType {
   return (CLIENT_ONU_TYPES as string[]).includes(value);
+}
+
+function isClientPppoeType(value: string): value is ClientPppoeEventType {
+  return (CLIENT_PPPOE_TYPES as string[]).includes(value);
+}
+
+/**
+ * Distingue una sesión PPPoE de abonado de un inicio de sesión administrativo.
+ * "VN123 logged in, 10.0.2.30 from AA:BB..." es cliente; "user czwisp logged
+ * in via api" es administración del equipo.
+ */
+function isPppoeSessionLog(item: Row): boolean {
+  const tag = text(pick(item, ['tag', 'program'])).toLowerCase();
+  const sample = text(pick(item, ['sample', 'message']));
+  if (tag.includes('pppoe')) return true;
+  return /\blogged\s+(?:in|out)\b.*\bfrom\s+\S+/i.test(sample) && !/\bvia\s+\w+/i.test(sample);
+}
+
+/**
+ * Un evento es de cliente si describe una ONU o una sesión/credencial PPPoE.
+ * El resto (netwatch, enlaces, configuración, administración) es de equipos.
+ */
+function isClientLogEvent(item: Row): boolean {
+  const type = text(pick(item, ['type']), 'generic');
+  if (isClientOnuType(type) || isClientPppoeType(type)) return true;
+  if (type === 'login' || type === 'logout') return isPppoeSessionLog(item);
+  const sample = text(pick(item, ['sample', 'message']));
+  return type === 'generic' && /^pppoe\b/i.test(sample);
+}
+
+function clientCategory(item: Row): ClientLogCategory {
+  const type = text(pick(item, ['type']), 'generic');
+  return isClientOnuType(type) ? 'ONU' : 'PPPoE';
 }
 
 function logSeverity(value: unknown): LogSeverity {
@@ -370,12 +422,12 @@ function syslogRows(payload: unknown): Row[] {
   return rowsOf(payload);
 }
 
-/** Eventos funcionales de equipos; los eventos de ONU se muestran en Clientes. */
+/** Eventos funcionales de equipos; los de ONU y PPPoE van a Clientes. */
 export function adaptSyslogEvents(payload: unknown): EquipmentLogEvent[] {
   return syslogRows(payload)
     .map((item): EquipmentLogEvent | null => {
+      if (isClientLogEvent(item)) return null;
       const type = text(pick(item, ['type']), 'generic');
-      if (isClientOnuType(type)) return null;
       const device = text(pick(item, ['device', 'device_name', 'device_ip', 'host']), 'Equipo');
       const lastSeen = toIso(pick(item, ['last_seen', 'lastSeen', 'timestamp']));
       const title = text(pick(item, ['title']), `Evento de ${device}`);
@@ -396,23 +448,39 @@ export function adaptSyslogEvents(payload: unknown): EquipmentLogEvent[] {
     .filter((item): item is EquipmentLogEvent => item !== null);
 }
 
-/** Eventos de ONU que afectan a clientes: Dying Gasp, LOS, Offline y Online. */
+/** Eventos que afectan a clientes: ONU (LOS, Offline, Dying Gasp, BIP8...) y
+ *  sesiones/credenciales PPPoE de abonados. */
 export function adaptClientLogEventsFromSyslog(payload: unknown): ClientLogEvent[] {
   return syslogRows(payload)
     .map((item): ClientLogEvent | null => {
+      if (!isClientLogEvent(item)) return null;
       const type = text(pick(item, ['type']), 'generic');
-      if (!isClientOnuType(type)) return null;
+      const category = clientCategory(item);
       const device = text(pick(item, ['device', 'device_name', 'device_ip', 'host']), 'Equipo');
       const pon = text(pick(item, ['pon_port']));
+      const subject = text(pick(item, ['subject', 'user']));
       const sample = text(pick(item, ['sample', 'message']));
+      let title = text(pick(item, ['title']), `Evento de ONU en ${device}`);
+      if (isPppoeSessionLog(item)) {
+        if (type === 'login') title = 'Sesión PPPoE iniciada';
+        else if (type === 'logout') title = 'Sesión PPPoE cerrada';
+        else if (type === 'generic') title = 'Conexión PPPoE duplicada';
+      }
       return {
         id: text(pick(item, ['key']), `syslog:${device}:${type}:${text(pick(item, ['last_seen']))}`),
         severity: logSeverity(pick(item, ['sev', 'severity'])),
         device,
         deviceIp: text(pick(item, ['device_ip'])) || undefined,
-        type,
-        title: text(pick(item, ['title']), `Evento de ONU en ${device}`),
-        detail: [pon ? `PON ${pon}` : '', sample].filter(Boolean).join(' · '),
+        type: type as ClientLogEventType,
+        category,
+        title,
+        detail: [
+          category === 'PPPoE' && subject ? `Usuario ${subject}` : '',
+          pon ? `PON ${pon}` : '',
+          sample
+        ]
+          .filter(Boolean)
+          .join(' · '),
         count: Math.max(1, number(pick(item, ['count']), 1)),
         lastSeen: toIso(pick(item, ['last_seen', 'lastSeen', 'timestamp'])),
         group: logGroup(pick(item, ['group']))

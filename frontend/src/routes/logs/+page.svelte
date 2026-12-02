@@ -47,7 +47,7 @@
     detail: string;
     count: number;
     lastSeen: string;
-    kind: 'ONU' | 'Óptica';
+    kind: 'ONU' | 'PPPoE' | 'Óptica';
   }
 
   $: clientRows = (
@@ -60,7 +60,7 @@
         detail: event.detail,
         count: event.count,
         lastSeen: event.lastSeen,
-        kind: 'ONU'
+        kind: event.category
       })),
       ...$logsState.clientsOptical.map((alert: AlertInfo): ClientRow => ({
         id: alert.id,
@@ -110,7 +110,7 @@
 <svelte:head><title>Logs · Agente Monitor</title></svelte:head>
 
 <SectionHeader
-  description="Logs funcionales de los equipos (MikroTik, switch y OLT) y eventos que afectan a clientes: Dying Gasp, LOS, Offline, Online y anomalías ópticas. Solo lectura."
+  description="Logs funcionales de los equipos (MikroTik, switch y OLT) y eventos que afectan a clientes: ONU (Dying Gasp, LOS, Offline, Online, BIP8), sesiones PPPoE y anomalías ópticas. Solo lectura."
   stats={[
     { label: 'Equipos', value: $logsState.equipment.length },
     { label: 'Clientes', value: clientRows.length },
@@ -221,7 +221,7 @@
 
   <Card
     title="Clientes"
-    subtitle="Dying Gasp · LOS · Offline · Online + anomalías ópticas"
+    subtitle="ONU (LOS · Offline · Dying Gasp · BIP8) · PPPoE + anomalías ópticas"
     padded={false}
   >
     <div class="max-h-[70vh] overflow-y-auto p-4">
