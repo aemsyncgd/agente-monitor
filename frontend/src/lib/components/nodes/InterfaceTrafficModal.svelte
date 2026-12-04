@@ -3,6 +3,7 @@
   import DeviceDetailModal from './DeviceDetailModal.svelte';
   import TrendChart from '$lib/components/ui/TrendChart.svelte';
   import Sparkline from '$lib/components/ui/Sparkline.svelte';
+  import OpticalPowerHistory from '$lib/components/optical/OpticalPowerHistory.svelte';
   import {
     fetchInterfaceTraffic,
     fetchLiveTraffic,
@@ -159,6 +160,18 @@
     <TrendChart {series} height={260} />
   {:else}
     <p class="py-6 text-center text-sm text-surface-500">Sin muestras para el rango elegido.</p>
+  {/if}
+
+  {#if ctx.onuSerial}
+    <div class="mt-5 border-t border-white/10 pt-4">
+      <OpticalPowerHistory
+        oltName={ctx.deviceName}
+        onuSerial={ctx.onuSerial}
+        compact
+        defaultRange="1sem"
+        title={`Potencia óptica · ${ctx.onuSerial}`}
+      />
+    </div>
   {/if}
 
   <section class="mt-5">

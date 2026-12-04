@@ -98,6 +98,7 @@ export interface TrafficContext {
   deviceName: string;
   interfaceName: string;
   interfaceIndex?: string;
+  onuSerial?: string;
 }
 
 export interface InterfaceTraffic {

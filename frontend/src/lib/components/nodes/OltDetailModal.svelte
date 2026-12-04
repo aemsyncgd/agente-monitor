@@ -71,21 +71,23 @@
     return value === null || !Number.isFinite(value) ? '—' : `${value.toFixed(1)} dBm`;
   }
 
-  function openTraffic(interfaceName: string, interfaceIndex?: string): void {
+  function openTraffic(interfaceName: string, interfaceIndex?: string, onuSerial?: string): void {
     if (!interfaceName) return;
     trafficCtx = {
       deviceType: 'olt',
       deviceIp: olt.ip ?? '',
       deviceName: olt.name,
       interfaceName,
-      ...(interfaceIndex ? { interfaceIndex } : {})
+      ...(interfaceIndex ? { interfaceIndex } : {}),
+      ...(onuSerial ? { onuSerial } : {})
     };
     dispatch('traffic', {
       deviceType: 'olt',
       deviceIp: trafficCtx.deviceIp,
       deviceName: trafficCtx.deviceName,
       interfaceName: trafficCtx.interfaceName,
-      ...(trafficCtx.interfaceIndex ? { interfaceIndex: trafficCtx.interfaceIndex } : {})
+      ...(trafficCtx.interfaceIndex ? { interfaceIndex: trafficCtx.interfaceIndex } : {}),
+      ...(trafficCtx.onuSerial ? { onuSerial: trafficCtx.onuSerial } : {})
     });
   }
 
@@ -209,7 +211,7 @@
                   </td>
                   <td class="tabular px-2 py-1.5"><span class="text-cyan-300">{formatBps(onu.rxBps)}</span> / <span class="text-fuchsia-300">{formatBps(onu.txBps)}</span></td>
                   <td class="px-2 py-1.5">
-                    <button type="button" class="rounded border border-white/10 px-2 py-0.5 text-[10px] text-surface-300 transition hover:bg-white/10" on:click={() => openTraffic(onu.interfaceName)}>Ver</button>
+                    <button type="button" class="rounded border border-white/10 px-2 py-0.5 text-[10px] text-surface-300 transition hover:bg-white/10" on:click={() => openTraffic(onu.interfaceName, undefined, onu.serial)}>Ver</button>
                   </td>
                 </tr>
               {/each}
