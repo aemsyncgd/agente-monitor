@@ -38,6 +38,7 @@ export const logsState = writable<LogsState>({
 });
 
 let active = false;
+let subscribers = 0;
 let timer: ReturnType<typeof setInterval> | null = null;
 let inFlight: AbortController | null = null;
 
@@ -94,7 +95,9 @@ export function setLogsWindow(minutes: number): Promise<void> {
 }
 
 export function startLogsPolling(): void {
-  if (!browser || active) return;
+  if (!browser) return;
+  subscribers += 1;
+  if (subscribers > 1) return;
   active = true;
   document.addEventListener('visibilitychange', onVisibilityChange);
   schedule();
@@ -102,10 +105,13 @@ export function startLogsPolling(): void {
 }
 
 export function stopLogsPolling(): void {
+  if (!browser) return;
+  subscribers = Math.max(0, subscribers - 1);
+  if (subscribers > 0) return;
   active = false;
   if (timer) clearInterval(timer);
   timer = null;
   inFlight?.abort();
   inFlight = null;
-  if (browser) document.removeEventListener('visibilitychange', onVisibilityChange);
+  document.removeEventListener('visibilitychange', onVisibilityChange);
 }

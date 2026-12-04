@@ -7,6 +7,8 @@
   import { canAccess } from '$lib/auth/permissions';
   import { auth } from '$lib/stores/auth';
   import { snapshot } from '$lib/stores/snapshot';
+  import { logsState } from '$lib/stores/logs';
+  import { countLogIndicators } from '$lib/logs/indicator-counts';
   import NavIcon from './NavIcon.svelte';
 
   export let mobileOpen = false;
@@ -63,6 +65,43 @@
     if (item.badge === 'offline') return String($snapshot.summary.offlineDevices);
     return '';
   }
+
+  function windowLabel(minutes: number): string {
+    if (minutes === 1440) return '24 h';
+    if (minutes >= 1440 && minutes % 1440 === 0) return `${minutes / 1440} d`;
+    return `${Math.round(minutes / 60)} h`;
+  }
+
+  // Solo para el menú: suma equipos + clientes (ONU/PPPoE) + ópticas. El panel
+  // central mantiene las secciones separadas.
+  $: logCounts = countLogIndicators($logsState);
+  $: logWin = windowLabel($logsState.minutes);
+  $: logIndicators = [
+    {
+      key: 'critical',
+      value: logCounts.critical,
+      cls: 'bg-rose-500/15 text-rose-300 ring-1 ring-rose-400/20',
+      title: `Logs · críticos (danger / alto) · ${logWin}`
+    },
+    {
+      key: 'warning',
+      value: logCounts.warning,
+      cls: 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-400/20',
+      title: `Logs · avisos · ${logWin}`
+    },
+    {
+      key: 'info',
+      value: logCounts.info,
+      cls: 'bg-sky-500/15 text-sky-300 ring-1 ring-sky-400/20',
+      title: `Logs · informativos · ${logWin}`
+    },
+    {
+      key: 'total',
+      value: logCounts.total,
+      cls: 'bg-white/5 text-slate-300 ring-1 ring-white/10',
+      title: `Logs · total de eventos · ${logWin}`
+    }
+  ];
 
   function navigate(): void {
     if (mobileOpen) onClose();
@@ -191,7 +230,16 @@
           </span>
           {#if !collapsed}
             <span class="flex-1 whitespace-nowrap">{entry.label}</span>
-            {#if badge(entry)}
+            {#if entry.badge === 'alerts'}
+              <span class="flex items-center gap-1" aria-label="Indicadores de logs">
+                {#each logIndicators as chip (chip.key)}
+                  <span
+                    class="rounded-full px-1.5 py-1 text-[9px] font-bold leading-none tabular-nums {chip.cls}"
+                    title={chip.title}
+                  >{chip.value}</span>
+                {/each}
+              </span>
+            {:else if badge(entry)}
               <span class="rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold tabular text-rose-300 ring-1 ring-rose-400/20">
                 {badge(entry)}
               </span>

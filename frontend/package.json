@@ -11,7 +11,7 @@
     "check:config": "node scripts/check-config-roundtrip.mjs",
     "check:traffic": "node scripts/check-traffic-series.mjs",
     "check:nodes": "node scripts/check-nodes.mjs",
-    "check:logs": "node scripts/check-logs-classify.mjs",
+    "check:logs": "node scripts/check-logs-classify.mjs && node scripts/check-logs-indicators.mjs",
     "check:devices": "node scripts/check-device-details.mjs",
     "check:devices-admin": "node scripts/check-devices-admin.mjs",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
