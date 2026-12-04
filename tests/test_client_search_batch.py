@@ -234,7 +234,9 @@ class TestCosteConstante:
                           serials={S1: {"serial_onu": S1}})
         res = svc.find_many([S1, S1, S1])
         assert res["total"] == 1
-        assert len([c for c in influx.queries]) <= 5
+        # Lote deduplicado: el número de consultas es constante (enriquecidos,
+        # chequeo RouterOS, FDB, óptico, infra y respaldo), no 3x por cliente.
+        assert len([c for c in influx.queries]) <= 6
 
     def test_limita_el_lote_al_tope(self):
         serials = {f"ZICGC{i:04d}": {"serial_onu": f"ZICGC{i:04d}"}
@@ -305,14 +307,18 @@ class TestContenidoFicha:
         assert ficha["tx_power"] == 2.17
 
     def test_no_consulta_mac_ni_location_por_cliente(self):
-        """La base enriquecida trae mac/zona como tag: no hacen falta
-        consultas por cliente (ese era el N+1)."""
-        svc, influx = _mk({"clientes_enriquecidos": [_enriched(S1)],
-                           "optical_power": [_optical(S1)]},
-                          serials={S1: {"serial_onu": S1}})
-        svc.find_many([S1])
+        """La MAC se resuelve con UNA consulta a `onu_mac` por lote, no una
+        por cliente; `onu_location` ya no se usa (su último MAC es ruido)."""
+        svc, influx = _mk(
+            {"clientes_enriquecidos": [_enriched(S1), _enriched(S2),
+                                       _enriched(S3)],
+             "optical_power": [_optical(S1), _optical(S2), _optical(S3)]},
+            serials={S1: {"serial_onu": S1}, S2: {"serial_onu": S2},
+                     S3: {"serial_onu": S3}},
+        )
+        svc.find_many([S1, S2, S3])
         assert influx.by_measurement("onu_location") == []
-        assert influx.by_measurement("onu_mac") == []
+        assert len(influx.by_measurement("onu_mac")) == 1
 
 
 class TestHistorico30d:
@@ -733,3 +739,88 @@ def test_optical_batch_una_sola_fila_por_serial():
     assert got[S1]["olt_name"] == "CIUDAD-ALIANZA-1"
     assert got[S1]["rx_power"] == -25.0
 
+
+
+MAC_DOMINANTE = "6C:68:A4:50:2A:E7"
+
+
+def _fdb(serial, mac, ts="2026-11-30T10:00:00+00:00"):
+    """Punto de la FDB de la OLT: serial aprendido detrás de una MAC."""
+    return {"measurement": "onu_mac", "field": "onu_serial", "value": serial,
+            "mac": mac, "time": ts}
+
+
+class TestMacDominanteFdb:
+    """La FDB es muchos-a-muchos; el serial/MAC real es el que más se repite.
+
+    Regresión del bug reportado: una MAC compartida resolvía al cliente cuyo
+    registro era el último, no al dueño real de la MAC.
+    """
+
+    def test_serial_por_mac_elige_al_dominante_no_al_ultimo(self):
+        svc, _ = _mk({"onu_mac": [
+            _fdb(S1, MAC_DOMINANTE, "2026-11-30T10:00:00+00:00"),
+            _fdb(S1, MAC_DOMINANTE, "2026-11-30T11:00:00+00:00"),
+            _fdb(S1, MAC_DOMINANTE, "2026-11-30T12:00:00+00:00"),
+            _fdb(S2, MAC_DOMINANTE, "2026-11-30T13:00:00+00:00"),
+        ]})
+        assert svc._serials_por_mac_olt(MAC_DOMINANTE) == [S1]
+
+    def test_empate_en_el_primer_puesto_no_resuelve(self):
+        svc, _ = _mk({"onu_mac": [
+            _fdb(S1, MAC_DOMINANTE),
+            _fdb(S2, MAC_DOMINANTE),
+        ]})
+        assert set(svc._serials_por_mac_olt(MAC_DOMINANTE)) == {S1, S2}
+        assert svc._serial_by_mac(MAC_DOMINANTE) is None
+
+    def test_olt_gana_sobre_enriquecidos_ruidosos(self):
+        svc, _ = _mk({
+            "clientes_enriquecidos": [_enriched(S2, mac=MAC_DOMINANTE)],
+            "onu_mac": ([_fdb(S1, MAC_DOMINANTE)] * 3
+                        + [_fdb(S2, MAC_DOMINANTE)]),
+        })
+        assert svc._serials_por_mac(MAC_DOMINANTE) == [S1]
+
+    def test_mac_por_serial_elige_la_dominante(self):
+        svc, _ = _mk({"onu_mac": (
+            [_fdb(S1, "aa:bb:cc:dd:ee:01")] * 3
+            + [_fdb(S1, "aa:bb:cc:dd:ee:02")]
+        )})
+        assert svc._mac_by_serial(S1) == "aa:bb:cc:dd:ee:01"
+
+    def test_find_many_por_mac_completa_nombre_desde_wisp(self):
+        svc, _ = _mk({
+            "onu_mac": ([_fdb(S1, MAC_DOMINANTE)] * 3
+                        + [_fdb(S2, MAC_DOMINANTE)]),
+        }, serials={S1: {"serial_onu": S1,
+                         "nombre": "JOSE MISAEL CAZORLA TOVAR",
+                         "documento": "12312803"}})
+        res = svc.find_many([MAC_DOMINANTE])["results"][0]
+        assert res["found"] is True
+        assert res["ficha"]["serial_onu"] == S1
+        assert res["ficha"]["nombre"] == "JOSE MISAEL CAZORLA TOVAR"
+        assert res["ficha"]["mac"] == "6c:68:a4:50:2a:e7"
+
+    def test_find_many_por_serial_completa_la_mac(self):
+        svc, _ = _mk({
+            "onu_mac": ([_fdb(S1, "80:af:ca:04:e6:11")] * 3
+                        + [_fdb(S1, "48:35:2e:44:17:21")]),
+            "optical_power": [_optical(S1)],
+        }, serials={S1: {"serial_onu": S1, "nombre": "YETHSIKAS", "mac": ""}})
+        res = svc.find_many([S1])["results"][0]
+        assert res["found"] is True
+        assert res["ficha"]["mac"] == "80:af:ca:04:e6:11"
+        assert res["ficha"]["nombre"] == "YETHSIKAS"
+
+    def test_find_many_por_serial_prefiere_mac_fdb_sobre_tag_ruidoso(self):
+        """El tag `mac` de enriquecidos es FDB sin agregar; gana la dominante."""
+        svc, _ = _mk({
+            "clientes_enriquecidos": [_enriched(S1, mac="00:eb:d8:41:90:19")],
+            "onu_mac": ([_fdb(S1, "1c:ef:03:c7:c6:99")] * 3
+                        + [_fdb(S1, "00:eb:d8:41:90:19")]),
+            "optical_power": [_optical(S1)],
+        })
+        res = svc.find_many([S1])["results"][0]
+        assert res["found"] is True
+        assert res["ficha"]["mac"] == "1c:ef:03:c7:c6:99"

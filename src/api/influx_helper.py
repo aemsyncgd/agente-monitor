@@ -387,6 +387,82 @@ def get_optical_power(
     return _query_optical_power(olt_name, nodo, online_only)
 
 
+# Enriquecimiento de la tabla "ONUs / MACs por PON": MAC del CPE y cliente por
+# serial. `onu_mac` es la única fuente que identifica el equipo real detrás de
+# la ONU, pero su agregación por frecuencia recorre ~130k filas (24h), así que
+# se cachea aparte del TTL del dashboard y se comparte entre OLTs.
+_OPTICAL_ENRICH_TTL = 600.0
+_OPTICAL_ENRICH: Dict[str, Any] = {"ts": 0.0, "mac": {}, "nombre": {}}
+_OPTICAL_ENRICH_LOCK = threading.Lock()
+
+
+def _norm_serial(v: Any) -> str:
+    return re.sub(r"\s+", "", str(v or "")).upper()
+
+
+def _norm_mac(v: Any) -> str:
+    return re.sub(r"[\s:.-]", "", str(v or "")).lower()
+
+
+def _fmt_mac(v: Any) -> str:
+    mac = _norm_mac(v)
+    if re.fullmatch(r"[0-9a-f]{12}", mac):
+        return ":".join(mac[i:i + 2] for i in range(0, 12, 2))
+    return mac
+
+
+def _optical_enrichment() -> Dict[str, Any]:
+    """MAC dominante (frecuencia en la FDB) y nombre por serial ONU.
+
+    Una ONU aprende decenas de MACs; la del cliente es la que más se repite.
+    Tomar la última o la primera produce MACs de vecinos/ruido de la PON.
+    El nombre sale de `clientes_enriquecidos` (consulta indexada por TAG).
+    """
+    now = time.monotonic()
+    with _OPTICAL_ENRICH_LOCK:
+        if now - _OPTICAL_ENRICH["ts"] < _OPTICAL_ENRICH_TTL:
+            return _OPTICAL_ENRICH
+        macs: Dict[str, Dict[str, int]] = {}
+        mac_flux = f'''
+from(bucket: "{INFLUX_BUCKET}")
+    |> range(start: -24h)
+    |> filter(fn: (r) => r["_measurement"] == "onu_mac")
+    |> filter(fn: (r) => r["_field"] == "onu_serial")
+    |> keep(columns: ["_value", "mac"])
+'''
+        for row in _query(mac_flux):
+            sn = _norm_serial(row.get("value"))
+            mac = _norm_mac(row.get("mac"))
+            if not sn or not mac:
+                continue
+            by_mac = macs.setdefault(sn, {})
+            by_mac[mac] = by_mac.get(mac, 0) + 1
+
+        nombres: Dict[str, str] = {}
+        name_flux = f'''
+from(bucket: "{INFLUX_BUCKET}")
+    |> range(start: -168h)
+    |> filter(fn: (r) => r["_measurement"] == "clientes_enriquecidos")
+    |> filter(fn: (r) => r["_field"] == "nombre")
+    |> keep(columns: ["_value", "serial_onu"])
+    |> group(columns: ["serial_onu"])
+    |> last()
+'''
+        for row in _query(name_flux):
+            sn = _norm_serial(row.get("serial_onu"))
+            nombre = str(row.get("value") or "").strip()
+            if sn and nombre:
+                nombres[sn] = nombre
+
+        _OPTICAL_ENRICH["ts"] = now
+        _OPTICAL_ENRICH["mac"] = {
+            sn: _fmt_mac(max(by_mac, key=by_mac.get))
+            for sn, by_mac in macs.items()
+        }
+        _OPTICAL_ENRICH["nombre"] = nombres
+        return _OPTICAL_ENRICH
+
+
 def _query_optical_power(
     olt_name: Optional[str],
     nodo: Optional[str],
@@ -409,7 +485,21 @@ from(bucket: "{INFLUX_BUCKET}")
     |> pivot(rowKey: ["olt_name", "onu_index"], columnKey: ["_field"], valueColumn: "_value")
     |> yield(name: "optical_power")
 '''
-    return _query(flux)
+    rows = _query(flux)
+    try:
+        enrich = _optical_enrichment()
+    except Exception as e:  # el dashboard no debe caerse por el enriquecimiento
+        logger.warning(f"optical enrichment falló: {e}")
+        return rows
+    for row in rows:
+        sn = _norm_serial(row.get("onu_serial"))
+        if not sn:
+            continue
+        if not row.get("mac"):
+            row["mac"] = enrich["mac"].get(sn, "")
+        if not row.get("customer"):
+            row["customer"] = enrich["nombre"].get(sn, "")
+    return rows
 
 
 def get_overall_stats() -> Dict[str, Any]:

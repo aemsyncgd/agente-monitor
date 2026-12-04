@@ -310,7 +310,7 @@ export function adaptOptical(payload: unknown, base: OnuInfo[]): OnuInfo[] {
       ponPort: text(pick(item, ['pon_port', 'port']), found?.ponPort ?? '-'),
       serial,
       mac: text(pick(item, ['mac', 'mac_address']), found?.mac ?? ''),
-      customer: found?.customer,
+      customer: text(pick(item, ['customer', 'cliente', 'nombre']), found?.customer ?? ''),
       rxPowerDbm: number(pick(item, ['rx_power', 'rx_power_dbm', 'rx']), found?.rxPowerDbm ?? 0),
       txPowerDbm: number(pick(item, ['tx_power', 'tx_power_dbm', 'tx']), found?.txPowerDbm ?? 0),
       distanceKm: number(pick(item, ['distance', 'distance_km']), found?.distanceKm ?? 0),

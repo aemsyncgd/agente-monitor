@@ -540,6 +540,59 @@ def test_busqueda_vital_reconsulta_y_devuelve_serial_actual(monkeypatch):
     assert data["results"][0]["historico_30d"]["muestras_offline"] == 2
 
 
+def test_vital_batch_conserva_mac_al_reconciliar(monkeypatch):
+    """El reconciliador sólo resuelve identidad: no debe borrar la MAC que
+    client_search calculó desde la FDB de la OLT."""
+    from src.identity_reconciler import IdentityReconciler
+
+    serial = "VSOL00C7C698"
+
+    class _Batch(_FakeClientSearch):
+        def find_many(self, queries, **kw):
+            return {
+                "results": [{
+                    "query": serial, "found": True,
+                    "ficha": dict(_FICHA_VITAL, serial_onu=serial,
+                                  mac="1c:ef:03:c7:c6:99"),
+                    "historico_30d": {}, "infraestructura": [],
+                }],
+                "total": 1, "found": 1, "truncated": False,
+            }
+
+    sin_mac = {k: v for k, v in _FICHA_VITAL.items() if k != "mac"}
+    monkeypatch.setattr(clientes_route, "_get_client_search",
+                        lambda: _Batch())
+    monkeypatch.setattr(IdentityReconciler, "reconcile", lambda self, q: {
+        "ficha": dict(sin_mac, serial_onu=serial),
+        "found": True, "cambios": [], "avisos": [],
+    })
+    app = FastAPI()
+    app.include_router(router)
+    with TestClient(app) as c:
+        data = c.post("/api/clientes/vital/batch",
+                      json={"queries": [serial]}).json()
+    assert data["results"][0]["ficha"]["mac"] == "1c:ef:03:c7:c6:99"
+
+
+def test_vital_conserva_mac_al_reconciliar(monkeypatch):
+    """Misma garantía en la ficha individual (serial -> MAC de la FDB)."""
+    from src.identity_reconciler import IdentityReconciler
+
+    sin_mac = {k: v for k, v in _FICHA_VITAL.items() if k != "mac"}
+    monkeypatch.setattr(clientes_route, "_get_client_search",
+                        lambda: _FakeClientSearch())
+    monkeypatch.setattr(IdentityReconciler, "reconcile", lambda self, q: {
+        "ficha": dict(sin_mac),
+        "found": True, "cambios": [], "avisos": [],
+    })
+    app = FastAPI()
+    app.include_router(router)
+    with TestClient(app) as c:
+        data = c.post("/api/clientes/vital",
+                      json={"serial": "GPON00F58B52"}).json()
+    assert data["ficha"]["mac"] == "aa:bb:cc:dd:ee:01"
+
+
 def test_busqueda_vital_degradada_conserva_resultado_y_aviso(monkeypatch):
     from src.identity_reconciler import IdentityReconciler
 

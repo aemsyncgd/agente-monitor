@@ -499,3 +499,25 @@ def test_optical_multi_olt_no_mezcla_campos():
     assert got["status"] == 6 and got["rx_power"] == -25.0
     assert got["fisico_ambiguo"] is True
     assert set(got["olts_vistos"]) == {"OLT-NARANJILLOS-2", "CIUDAD-ALIANZA-1"}
+
+
+def test_find_por_serial_resuelve_mac_dominante_de_la_fdb():
+    """Regresión: la ficha mostraba `MAC —` porque dependía de enriquecidos."""
+    svc = _mk_service(
+        serials={"VSOL00BA8AE5": {
+            **WISP_SERIAL, "serial_onu": "VSOL00BA8AE5",
+            "nombre": "YETHSIKAS CAYOJHARZI ALVAREZ FARIAS", "mac": ""}},
+        onu_mac=[
+            _onu_mac_row("onu_serial", "VSOL00BA8AE5", "48:35:2e:44:17:21"),
+            _onu_mac_row("onu_serial", "VSOL00BA8AE5", "80:af:ca:04:e6:11"),
+            _onu_mac_row("onu_serial", "VSOL00BA8AE5", "80:af:ca:04:e6:11"),
+            _onu_mac_row("onu_serial", "VSOL00BA8AE5", "80:af:ca:04:e6:11"),
+            _onu_mac_row("onu_serial", "VSOL00BA8AE5", "48:35:2e:44:17:21"),
+            _onu_mac_row("onu_serial", "VSOL00BA8AE5", "CC:89:5E:7E:B3:54"),
+        ],
+        optical_power=[_opt_row("status", 3, onu_serial="VSOL00BA8AE5")],
+    )
+    res = svc.find(serial="VSOL00ba8ae5")
+    assert res["found"] is True
+    assert res["ficha"]["mac"] == "80:af:ca:04:e6:11"
+    assert res["ficha"]["nombre"] == "YETHSIKAS CAYOJHARZI ALVAREZ FARIAS"

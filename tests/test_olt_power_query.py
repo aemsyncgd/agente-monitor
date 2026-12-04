@@ -22,11 +22,15 @@ from src.api import influx_helper
 
 
 def _flux(fn, *args, **kwargs) -> str:
-    """Captura el flux que la consulta le pasa a _query."""
-    captured = {}
+    """Captura el flux de la consulta PRINCIPAL que la funcion pasa a _query.
+
+    La consulta puede emitir consultas de enriquecimiento despues de la
+    principal; el primer flux es el que define ventana/pivot.
+    """
+    captured = []
 
     def fake_query(flux):
-        captured["flux"] = flux
+        captured.append(flux)
         return []
 
     orig = influx_helper._query
@@ -35,7 +39,7 @@ def _flux(fn, *args, **kwargs) -> str:
         fn(*args, **kwargs)
     finally:
         influx_helper._query = orig
-    return captured["flux"]
+    return captured[0]
 
 
 def test_olt_power_fusiona_por_ouna_y_no_por_instante():

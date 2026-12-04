@@ -500,7 +500,16 @@ async def cliente_vital_batch(
         if r.get("found"):
             rec = _reconciliar(r.get("query"), avisos)
             if rec is not None:
-                r["ficha"] = rec.get("ficha")
+                prev = r.get("ficha") or {}
+                rec_ficha = rec.get("ficha")
+                if rec_ficha is not None:
+                    rec_ficha = dict(rec_ficha)
+                    # El reconciliador no resuelve la MAC (vive en la FDB de
+                    # la OLT): al sustituir la ficha no se debe perder la que
+                    # ya calculó client_search.
+                    if not rec_ficha.get("mac") and prev.get("mac"):
+                        rec_ficha["mac"] = prev["mac"]
+                r["ficha"] = rec_ficha
                 r["found"] = bool(rec.get("found"))
         if avisos:
             r["avisos"] = avisos
@@ -550,8 +559,16 @@ async def cliente_vital(body: VitalRequest, request: Request):
     avisos: list = []
     rec = _reconciliar(body.serial or body.documento or body.nombre, avisos)
     if rec is not None:
+        prev = res.get("ficha") or {}
+        rec_ficha = rec.get("ficha")
+        if rec_ficha is not None:
+            rec_ficha = dict(rec_ficha)
+            # El reconciliador no resuelve la MAC (vive en la FDB de la OLT):
+            # al sustituir la ficha no se debe perder la de client_search.
+            if not rec_ficha.get("mac") and prev.get("mac"):
+                rec_ficha["mac"] = prev["mac"]
         res = dict(res)
-        res["ficha"] = rec.get("ficha")
+        res["ficha"] = rec_ficha
         res["found"] = bool(rec.get("found"))
     # Sin titular vigente en CZWisp se muestra sólo la verdad física; no se
     # resurrecta la ficha vieja desde el lector canónico.
