@@ -1502,3 +1502,78 @@ from(bucket: "{INFLUX_BUCKET}")
         rx.append(r.get("rx_power"))
         tx.append(r.get("tx_power"))
     return {"times": times, "rx": rx, "tx": tx}
+
+
+OPTICAL_HISTORY_RANGES: Dict[str, Dict[str, Any]] = {
+    "1d": {"hours": 24, "every": "5m"},
+    "1sem": {"hours": 168, "every": "30m"},
+    "1mes": {"hours": 720, "every": "1h"},
+    "3m": {"hours": 2160, "every": "6h"},
+    "9m": {"hours": 6480, "every": "12h"},
+    "1año": {"hours": 8760, "every": "1d"},
+}
+OPTICAL_HISTORY_MAX_POINTS = 1200
+
+
+def _power_stats(values: List[Any]) -> Dict[str, Any]:
+    vals = [float(v) for v in values if v is not None]
+    if not vals:
+        return {"mean": None, "min": None, "max": None}
+    return {
+        "mean": round(sum(vals) / len(vals), 3),
+        "min": round(min(vals), 3),
+        "max": round(max(vals), 3),
+    }
+
+
+def get_onu_optical_history_range(
+    olt_name: str, onu_serial: str, range_key: str = "1d"
+) -> Dict[str, Any]:
+    """Serie agregada de rx/tx para una ONU en la ventana pedida."""
+    if range_key not in OPTICAL_HISTORY_RANGES:
+        raise ValueError(f"range_key inválido: {range_key}")
+    cfg = OPTICAL_HISTORY_RANGES[range_key]
+    esc_olt = str(olt_name).replace("\\", "\\\\").replace('"', '\\"')
+    esc_serial = str(onu_serial).replace("\\", "\\\\").replace('"', '\\"')
+    flux = f'''
+from(bucket: "{INFLUX_BUCKET}")
+    |> range(start: -{cfg["hours"]}h)
+    |> filter(fn: (r) => r["_measurement"] == "optical_power")
+    |> filter(fn: (r) => r["_field"] == "rx_power" or r["_field"] == "tx_power")
+    |> filter(fn: (r) => r["olt_name"] == "{esc_olt}")
+    |> filter(fn: (r) => r["onu_serial"] == "{esc_serial}")
+    |> aggregateWindow(every: {cfg["every"]}, fn: mean, createEmpty: false)
+    |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
+    |> sort(columns: ["_time"])
+    |> yield(name: "history")
+'''
+    points: List[Dict[str, Any]] = []
+    for row in _query(flux):
+        rx = row.get("rx_power")
+        tx = row.get("tx_power")
+        if rx is None and tx is None:
+            continue
+        points.append({"time": row.get("time"), "rx": rx, "tx": tx})
+
+    if len(points) > OPTICAL_HISTORY_MAX_POINTS:
+        points = points[-OPTICAL_HISTORY_MAX_POINTS:]
+
+    rx = _power_stats([p["rx"] for p in points])
+    tx = _power_stats([p["tx"] for p in points])
+    return {
+        "olt_name": olt_name,
+        "onu_serial": onu_serial,
+        "range_key": range_key,
+        "range": {"key": range_key, **cfg},
+        "count": len(points),
+        "points": points,
+        "summary": {
+            "rx_mean": rx["mean"],
+            "rx_min": rx["min"],
+            "rx_max": rx["max"],
+            "tx_mean": tx["mean"],
+            "tx_min": tx["min"],
+            "tx_max": tx["max"],
+            "samples": len(points),
+        },
+    }
