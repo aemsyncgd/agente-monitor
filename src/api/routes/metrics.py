@@ -1,5 +1,5 @@
 # src/api/routes/metrics.py
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 from typing import Optional
 
 from ..influx_helper import (
@@ -14,9 +14,31 @@ from ..influx_helper import (
     get_status_window,
     run_influx,
     _dash_cache,
+    OPTICAL_HISTORY_RANGES,
+    get_onu_optical_history_range,
 )
 
 router = APIRouter()
+
+
+@router.get("/optical/history")
+async def get_optical_history_endpoint(
+    olt_name: str = Query(..., description="OLT name (tag olt_name)"),
+    onu_serial: str = Query(..., description="ONU serial (tag onu_serial)"),
+    range_key: str = Query("1d", description="1d|1sem|1mes|3m|9m|1año"),
+):
+    """Serie histórica de potencia Rx/Tx de una ONU."""
+    olt_name = olt_name.strip()
+    onu_serial = onu_serial.strip()
+    if not olt_name or not onu_serial:
+        raise HTTPException(
+            status_code=400, detail="olt_name y onu_serial son obligatorios"
+        )
+    if range_key not in OPTICAL_HISTORY_RANGES:
+        raise HTTPException(status_code=400, detail=f"range_key inválido: {range_key}")
+    return await run_influx(
+        get_onu_optical_history_range, olt_name, onu_serial, range_key
+    )
 
 
 @router.get("/optical")
