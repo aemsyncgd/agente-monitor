@@ -3,6 +3,7 @@
   import Card from '../ui/Card.svelte';
   import { fetchClientDetail, fetchClientsFullBatch, parseClientQueries, searchClients } from '$lib/api/clients';
   import { buildClientsCsv, downloadCsv } from '$lib/utils/csv';
+  import OpticalPowerHistory from '$lib/components/optical/OpticalPowerHistory.svelte';
   import type { ClientValue, ClientVitalResult } from '$lib/types/clients';
 
   let text = '';
@@ -376,6 +377,16 @@
         <p class="text-xs text-surface-500">Sin datos de histórico para este cliente.</p>
       {/if}
     </div>
+
+    {#if detail.ficha?.olt && detail.ficha?.serial_onu}
+      <div class="mt-4 border-t border-surface-700 pt-4">
+        <OpticalPowerHistory
+          oltName={String(detail.ficha.olt)}
+          onuSerial={String(detail.ficha.serial_onu)}
+          title="Potencia óptica del cliente"
+        />
+      </div>
+    {/if}
 
     <div class="mt-4 border-t border-surface-700 pt-4">
       <h4 class="label mb-2">Infraestructura</h4>
