@@ -1,0 +1,26 @@
+{
+  "name": "agente-monitor",
+  "version": "1.0.0",
+  "description": "<div align=\"center\"> <picture>   <source media=\"(prefers-color-scheme: dark)\" srcset=\"assets/hero-dark.svg\">   <img alt=\"Agente Monitor — Monitoreo de red FTTH/GPON con IA\" src=\"assets/hero-light.svg\" width=\"100%\"> </picture>",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs",
+    "test": "tests"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aemsyncgd/agente-monitor.git"
+  },
+  "keywords": [],
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/aemsyncgd/agente-monitor/issues"
+  },
+  "homepage": "https://github.com/aemsyncgd/agente-monitor#readme",
+  "dependencies": {
+    "@opencode-ai/plugin": "^1.19.5"
+  }
+}

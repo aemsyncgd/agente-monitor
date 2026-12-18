@@ -1,0 +1,300 @@
+{
+  "version": 1,
+  "screens": [
+    {
+      "id": "backbone",
+      "name": "Backbone",
+      "description": null,
+      "builtin": true,
+      "columns": 12,
+      "refreshSeconds": null,
+      "widgets": [
+        {
+          "id": "backbone-w4",
+          "kind": "kpi",
+          "title": "Online devices",
+          "layout": {
+            "x": 0,
+            "y": 0,
+            "w": 3,
+            "h": 3
+          },
+          "binding": {
+            "source": "summary",
+            "item": "onlineDevices",
+            "deviceId": null,
+            "interfaceName": null
+          },
+          "params": {
+            "unit": null,
+            "decimals": null,
+            "warn": null,
+            "critical": null,
+            "range": null,
+            "columns": null,
+            "text": null,
+            "color": null
+          }
+        },
+        {
+          "id": "backbone-w6",
+          "kind": "table",
+          "title": "Devices",
+          "layout": {
+            "x": 0,
+            "y": 3,
+            "w": 12,
+            "h": 4
+          },
+          "binding": {
+            "source": "table",
+            "item": "devices",
+            "deviceId": null,
+            "interfaceName": null
+          },
+          "params": {
+            "unit": null,
+            "decimals": null,
+            "warn": null,
+            "critical": null,
+            "range": null,
+            "columns": null,
+            "text": null,
+            "color": null
+          }
+        },
+        {
+          "id": "kpi-summary-totalonus-3-0",
+          "kind": "kpi",
+          "title": "ONUs totales",
+          "layout": {
+            "x": 6,
+            "y": 0,
+            "w": 3,
+            "h": 3
+          },
+          "binding": {
+            "source": "summary",
+            "item": "totalOnus",
+            "deviceId": null,
+            "interfaceName": null
+          },
+          "params": {
+            "unit": null,
+            "decimals": null,
+            "warn": null,
+            "critical": null,
+            "range": null,
+            "columns": null,
+            "text": null,
+            "color": null
+          }
+        },
+        {
+          "id": "kpi-summary-onlineonus-3-0",
+          "kind": "kpi",
+          "title": "ONUs en línea",
+          "layout": {
+            "x": 3,
+            "y": 0,
+            "w": 3,
+            "h": 3
+          },
+          "binding": {
+            "source": "summary",
+            "item": "onlineOnus",
+            "deviceId": null,
+            "interfaceName": null
+          },
+          "params": {
+            "unit": null,
+            "decimals": null,
+            "warn": null,
+            "critical": null,
+            "range": null,
+            "columns": null,
+            "text": null,
+            "color": null
+          }
+        },
+        {
+          "id": "kpi-summary-avglatencyms-9-0",
+          "kind": "kpi",
+          "title": "Latencia media",
+          "layout": {
+            "x": 9,
+            "y": 0,
+            "w": 3,
+            "h": 3
+          },
+          "binding": {
+            "source": "summary",
+            "item": "avgLatencyMs",
+            "deviceId": null,
+            "interfaceName": null
+          },
+          "params": {
+            "unit": null,
+            "decimals": null,
+            "warn": null,
+            "critical": null,
+            "range": null,
+            "columns": null,
+            "text": null,
+            "color": null
+          }
+        },
+        {
+          "id": "kpi-device-tempc-0-7",
+          "kind": "kpi",
+          "title": "Temperatura",
+          "layout": {
+            "x": 0,
+            "y": 7,
+            "w": 3,
+            "h": 3
+          },
+          "binding": {
+            "source": "device",
+            "item": "tempC",
+            "deviceId": "mk:10-100-255-237",
+            "interfaceName": null
+          },
+          "params": {
+            "unit": "°C",
+            "decimals": null,
+            "warn": 50.0,
+            "critical": 70.0,
+            "range": null,
+            "columns": null,
+            "text": null,
+            "color": null
+          }
+        },
+        {
+          "id": "kpi-device-memorypct-3-7",
+          "kind": "kpi",
+          "title": "Memoria",
+          "layout": {
+            "x": 3,
+            "y": 7,
+            "w": 3,
+            "h": 3
+          },
+          "binding": {
+            "source": "device",
+            "item": "memoryPct",
+            "deviceId": null,
+            "interfaceName": null
+          },
+          "params": {
+            "unit": null,
+            "decimals": null,
+            "warn": null,
+            "critical": null,
+            "range": null,
+            "columns": null,
+            "text": null,
+            "color": null
+          }
+        },
+        {
+          "id": "kpi-device-cpupct-6-7",
+          "kind": "kpi",
+          "title": "CPU",
+          "layout": {
+            "x": 6,
+            "y": 7,
+            "w": 3,
+            "h": 3
+          },
+          "binding": {
+            "source": "device",
+            "item": "cpuPct",
+            "deviceId": null,
+            "interfaceName": null
+          },
+          "params": {
+            "unit": null,
+            "decimals": null,
+            "warn": null,
+            "critical": null,
+            "range": null,
+            "columns": null,
+            "text": null,
+            "color": null
+          }
+        },
+        {
+          "id": "kpi-device-losspct-9-7",
+          "kind": "kpi",
+          "title": "Pérdida de paquetes",
+          "layout": {
+            "x": 9,
+            "y": 7,
+            "w": 3,
+            "h": 3
+          },
+          "binding": {
+            "source": "device",
+            "item": "lossPct",
+            "deviceId": null,
+            "interfaceName": null
+          },
+          "params": {
+            "unit": null,
+            "decimals": null,
+            "warn": null,
+            "critical": null,
+            "range": null,
+            "columns": null,
+            "text": null,
+            "color": null
+          }
+        }
+      ],
+      "createdAt": "2026-12-11T17:41:10.994941+00:00",
+      "updatedAt": "2026-12-11T18:56:25.668Z"
+    },
+    {
+      "id": "olts",
+      "name": "OLTs",
+      "description": null,
+      "builtin": true,
+      "columns": 12,
+      "refreshSeconds": null,
+      "widgets": [
+        {
+          "id": "kpi-summary-health-0-0",
+          "kind": "kpi",
+          "title": "Salud",
+          "layout": {
+            "x": 0,
+            "y": 0,
+            "w": 2,
+            "h": 3
+          },
+          "binding": {
+            "source": "summary",
+            "item": "health",
+            "deviceId": null,
+            "interfaceName": null
+          },
+          "params": {
+            "unit": null,
+            "decimals": null,
+            "warn": null,
+            "critical": null,
+            "range": null,
+            "columns": null,
+            "text": null,
+            "color": null
+          }
+        }
+      ],
+      "createdAt": "2026-12-11T17:41:10.995023+00:00",
+      "updatedAt": "2026-12-11T18:36:04.267Z"
+    }
+  ],
+  "updatedAt": "2026-12-11T18:56:45.083Z"
+}
